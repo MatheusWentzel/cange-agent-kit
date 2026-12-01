@@ -462,7 +462,11 @@ export async function apply(
           if (s.due) Object.assign(payload, { due_time: s.due.value, due_time_type: -1, due_time_bd: s.due.business_days ? "1" : "0" });
           const d = data(await client.post(`/flow/v2/build/flows/${idFlow}/steps`, { body: payload }));
           const id = num(d.id_step) ?? num((d.step as Rec)?.id_step) ?? fail("etapa criada sem id_step");
-          const formId = num(d.form_id) ?? num((d.form as Rec)?.id_form);
+          let formId = num(d.form_id) ?? num((d.form as Rec)?.id_form) ?? num((d.step as Rec)?.form_id);
+          if (!formId) {
+            const live = await client.get<Rec>("/flow", { query: { id_flow: String(idFlow) } });
+            formId = num(((live?.flow_steps as Rec[]) ?? []).find((x) => num(x.id_step) === id)?.form_id);
+          }
           manifest.items[op.ref] = { id, ...(formId ? { form_id: formId } : {}) };
           record(op.id, op.ref, id);
           break;
