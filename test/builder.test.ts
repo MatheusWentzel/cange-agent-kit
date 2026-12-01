@@ -141,8 +141,19 @@ describe("checagem de conteúdo (achados do teste da Bia, 01/12/2026)", () => {
       { title: "x", type: "DONUT", layout: { x: 0, y: 0, w: 6, h: 2 }, props: { value_field_id: 1, calc_function: "count" } }
     ] }];
     const errors = validateBlueprint(bp).errors.join("\n");
-    expect(errors).toMatch(/"DONUT"/);
+    expect(errors).toMatch(/"DONUT"/); // DONUT_CHART existe; "DONUT" não
     expect(errors).toMatch(/value_field_id/);
     expect(errors).toMatch(/count/);
+  });
+});
+
+describe("ícone", () => {
+  it("recusa ícone do FontAwesome 6 (quebra a tela) e aceita FA5", () => {
+    const bp = minimal() as any;
+    bp.flows[0].icon = "FaCircleXmark";
+    bp.flows[0].steps[0].icon = "FaTools";
+    const errors = validateBlueprint(bp).errors.join("\n");
+    expect(errors).toMatch(/FaCircleXmark/);
+    expect(errors).not.toMatch(/FaTools/);
   });
 });

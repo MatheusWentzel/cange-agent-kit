@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CONDITION_SOURCE_TYPES } from "../utils/conditionalBuilder.js";
 
 import { ACTIONS, TRIGGERS } from "./catalog.js";
+import { VALID_FA_ICONS } from "./icons.js";
 
 /**
  * Blueprint v1: a estrutura de um ambiente (ou de parte dele), sem nenhum id de ambiente.
@@ -358,7 +359,7 @@ const SPECIAL_FIELDS: Record<number, { type: string; title: string }> = {
   [-9]: { type: "DATE_PICKER_FIELD", title: "Data de conclusão" },
   [-10]: { type: "COMBO_BOX_FIELD", title: "Etapa percorrida" }
 };
-export const PANEL_ELEMENT_TYPES = ["NUMBER_CHART", "BAR_CHART", "COLUMN_CHART", "LINE_CHART", "PIE_CHART", "HEAT_MAP_CHART", "PIVOT_TABLE", "SIMPLE_TABLE"];
+export const PANEL_ELEMENT_TYPES = ["NUMBER_CHART", "BAR_CHART", "COLUMN_CHART", "LINE_CHART", "LINE_CHART_STACKED", "PIE_CHART", "DONUT_CHART", "FUNNEL_CHART", "HEAT_MAP_CHART", "PIVOT_TABLE", "SIMPLE_TABLE"];
 export const PANEL_PROPS = [
   "help_text", "axis_x_field_id", "axis_x_field_type", "axis_y_field_id", "axis_y_field_type", "axis_y_field_variation",
   "group_by_field_id", "group_by_field_type", "group_by_field_date", "calc_function", "accumulated", "show_time",
@@ -412,6 +413,18 @@ function semanticChecks(bp: Blueprint): string[] {
       if (!allowed.includes(k)) errors.push(`${where}: chave "${k}" não existe (aceitas: ${allowed.join(", ") || "nenhuma"})`);
     }
   };
+
+  const checkIcon = (where: string, icon: string | undefined) => {
+    if (icon !== undefined && !VALID_FA_ICONS.has(icon)) {
+      errors.push(`${where}: ícone "${icon}" não existe no front (FontAwesome 5); ícone inválido quebra a tela`);
+    }
+  };
+  for (const r of bp.registers) checkIcon(`cadastro ${r.key}`, r.icon);
+  for (const fl of bp.flows) {
+    checkIcon(`fluxo ${fl.key}`, fl.icon);
+    for (const st of fl.steps) checkIcon(`fluxo ${fl.key} etapa ${st.key}`, st.icon);
+    for (const p of fl.panels) checkIcon(`fluxo ${fl.key} painel ${p.key}`, p.icon);
+  }
 
   for (const fl of bp.flows) {
     const where = (x: string) => `fluxo ${fl.key} ${x}`;
