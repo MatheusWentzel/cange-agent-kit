@@ -475,7 +475,8 @@ function convertAutomation(
   const out: BlueprintAutomation = {
     key,
     name: String(a.name ?? key),
-    active: String(a.active) === "S" && unresolved.length === 0,
+    active: false,
+    source_active: String(a.active) === "S",
     trigger_id: num(a.trigger_id)!,
     trigger_config: trigger,
     ...(flowTarget ? { flow_target: flowTarget } : {}),

@@ -142,6 +142,8 @@ export const automationSchema = z
           .strict()
       )
       .min(1),
+    /** Estado na origem (snapshot). A cópia nasce sempre desligada: e-mail/Discord da origem disparariam de verdade. */
+    source_active: yn.optional(),
     /** O que o snapshot não conseguiu trazer (usuário, etiqueta, integração...). Exige ajuste humano. */
     unresolved: z.array(z.string()).optional()
   })
