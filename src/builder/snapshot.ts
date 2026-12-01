@@ -8,7 +8,8 @@ import {
   type BlueprintField,
   type BlueprintFlow,
   type BlueprintPanel,
-  type BlueprintRegister
+  type BlueprintRegister,
+  PANEL_PROPS
 } from "./blueprint.js";
 import {
   fieldRef,
@@ -230,6 +231,9 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
     const out: BlueprintCondition[] = [];
     for (const [i, item] of items.entries()) {
       const input = conditionInputFromItem(item, i);
+      const blank = input.comparator === "Está em branco" || input.comparator === "Não está em branco";
+      // Condição sem valor a tela ignora (validExec = false): não vale copiar.
+      if (!blank && input.value === undefined && !input.values?.length) continue;
       const idField = typeof input.field === "number" ? input.field : num(input.field);
       let field: string | number | undefined;
       if (idField !== undefined && idField <= 0) field = idField;
@@ -243,8 +247,8 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
         notes.push(`${where}: condição por Responsável (usuário de outro ambiente) foi retirada.`);
         continue;
       }
-      if (field === -4 && input.values?.length) {
-        // Etapa: o código da opção é o id da etapa.
+      if ((field === -4 || field === -10) && input.values?.length) {
+        // Etapa / etapa percorrida: o código da opção é o id da etapa.
         const steps = input.values.map((v) => sym.step.get(Number(typeof v === "object" && v !== null && "code" in v ? v.code : v)));
         if (steps.some((x) => !x)) {
           notes.push(`${where}: condição por etapa de fora do conjunto; regra não copiada.`);
@@ -510,25 +514,7 @@ function convertAutomation(
   return out;
 }
 
-const PANEL_PROPS = [
-  "help_text",
-  "axis_x_field_id",
-  "axis_x_field_type",
-  "axis_y_field_id",
-  "axis_y_field_type",
-  "axis_y_field_variation",
-  "group_by_field_id",
-  "group_by_field_type",
-  "group_by_field_date",
-  "calc_function",
-  "accumulated",
-  "show_time",
-  "group_date",
-  "color",
-  "sort_by",
-  "pivot_config",
-  "top_limit"
-];
+
 
 function convertPanel(
   panel: Rec,

@@ -105,3 +105,44 @@ describe("isolamento (decisão do Matheus, 01/12/2026)", () => {
     expect(JSON.stringify(pkg.exports ?? {})).not.toMatch(/builder/);
   });
 });
+
+describe("checagem de conteúdo (achados do teste da Bia, 01/12/2026)", () => {
+  const withAutomation = (auto: Record<string, unknown>) => {
+    const bp = minimal() as any;
+    bp.flows[0].automations = [{ key: "a", name: "A", ...auto }];
+    return validateBlueprint(bp).errors.join("\n");
+  };
+  it("recusa gatilho, ação e chave de config inventados", () => {
+    expect(withAutomation({ trigger_id: 777, actions: [{ action_id: 10, config: {} }] })).toMatch(/trigger_id 777/);
+    expect(withAutomation({ trigger_id: 3, actions: [{ action_id: 999, config: {} }] })).toMatch(/action_id 999/);
+    expect(withAutomation({ trigger_id: 20, trigger_config: { trigger_field_id: ["1"] }, actions: [{ action_id: 10, config: {} }] })).toMatch(/trigger_button_field_id/);
+  });
+  it("tolera id fora do catálogo quando a automação veio de snapshot", () => {
+    expect(withAutomation({ trigger_id: 3, source_active: true, actions: [{ action_id: 2, config: { x: 1 } }] })).toBe("");
+  });
+  it("recusa comparador que não vale para o tipo e código de opção inexistente", () => {
+    const bp = minimal() as any;
+    bp.flows[0].init_fields.push(
+      { key: "tipo", type: "COMBO_BOX_FIELD", title: "Tipo", options: [{ value: "1", label: "A" }] },
+      { key: "obs", type: "TEXT_SHORT_FIELD", title: "Obs", rules: [
+        { action: "1", conditions: [{ field: "f:pedidos.init.tipo", comparator: "Igual a", values: [{ code: "9" }] }] },
+        { action: "1", conditions: [{ field: "f:pedidos.init.qtd", comparator: "Contém", value: "5" }] },
+        { action: "1", conditions: [{ field: "f:pedidos.init.qtd", comparator: "Maior que", value: "abc" }] }
+      ] }
+    );
+    const errors = validateBlueprint(bp).errors.join("\n");
+    expect(errors).toMatch(/"9" não é opção/);
+    expect(errors).toMatch(/"Contém" não vale para NUMBER_FIELD/);
+    expect(errors).toMatch(/"abc" não é número/);
+  });
+  it("recusa tipo e prop de painel inventados e calc_function fora de sum/avg", () => {
+    const bp = minimal() as any;
+    bp.flows[0].panels = [{ key: "p", name: "P", elements: [
+      { title: "x", type: "DONUT", layout: { x: 0, y: 0, w: 6, h: 2 }, props: { value_field_id: 1, calc_function: "count" } }
+    ] }];
+    const errors = validateBlueprint(bp).errors.join("\n");
+    expect(errors).toMatch(/"DONUT"/);
+    expect(errors).toMatch(/value_field_id/);
+    expect(errors).toMatch(/count/);
+  });
+});

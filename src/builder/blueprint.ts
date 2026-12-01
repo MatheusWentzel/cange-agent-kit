@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+import { CONDITION_SOURCE_TYPES } from "../utils/conditionalBuilder.js";
+
+import { ACTIONS, TRIGGERS } from "./catalog.js";
+
 /**
  * Blueprint v1: a estrutura de um ambiente (ou de parte dele), sem nenhum id de ambiente.
  * Tudo que aponta para outro recurso usa ref (ver refs.ts). É o contrato entre:
@@ -335,5 +339,116 @@ export function validateBlueprint(input: unknown): { blueprint: Blueprint; error
       if (a.flow_target) checkRef(`automação ${fl.key}.${a.key}`, a.flow_target);
     }
   }
+  errors.push(...semanticChecks(bp));
   return { blueprint: bp, errors };
+}
+
+// ---------------------------------------------------------------------------
+// Checagens de conteúdo: catálogo de automação, comparador × tipo, código de opção, painel.
+// ---------------------------------------------------------------------------
+
+/** Campos padrão da tela (id negativo) e o tipo que eles têm como origem de condição. */
+const SPECIAL_FIELDS: Record<number, { type: string; title: string }> = {
+  [-1]: { type: "DATE_PICKER_FIELD", title: "Data de vencimento" },
+  [-2]: { type: "DATE_PICKER_FIELD", title: "Data de criação" },
+  [-3]: { type: "COMBO_BOX_USER_FIELD", title: "Responsável" },
+  [-4]: { type: "COMBO_BOX_FIELD", title: "Etapa" },
+  [-5]: { type: "COMBO_BOX_FIELD", title: "Etiqueta" },
+  [-6]: { type: "COMBO_BOX_USER_FIELD", title: "Criado por" },
+  [-9]: { type: "DATE_PICKER_FIELD", title: "Data de conclusão" },
+  [-10]: { type: "COMBO_BOX_FIELD", title: "Etapa percorrida" }
+};
+export const PANEL_ELEMENT_TYPES = ["NUMBER_CHART", "BAR_CHART", "COLUMN_CHART", "LINE_CHART", "PIE_CHART", "HEAT_MAP_CHART", "PIVOT_TABLE", "SIMPLE_TABLE"];
+export const PANEL_PROPS = [
+  "help_text", "axis_x_field_id", "axis_x_field_type", "axis_y_field_id", "axis_y_field_type", "axis_y_field_variation",
+  "group_by_field_id", "group_by_field_type", "group_by_field_date", "calc_function", "accumulated", "show_time",
+  "group_date", "color", "sort_by", "pivot_config", "top_limit"
+];
+
+function semanticChecks(bp: Blueprint): string[] {
+  const errors: string[] = [];
+  const fieldByRef = new Map<string, BlueprintField>();
+  for (const r of bp.registers) for (const f of r.fields) fieldByRef.set(`rf:${r.key}.${f.key}`, f);
+  for (const fl of bp.flows) {
+    for (const f of fl.init_fields) fieldByRef.set(`f:${fl.key}.init.${f.key}`, f);
+    for (const st of fl.steps) for (const f of st.fields) fieldByRef.set(`f:${fl.key}.${st.key}.${f.key}`, f);
+  }
+
+  const checkCondition = (where: string, c: BlueprintCondition) => {
+    const source = typeof c.field === "number" ? SPECIAL_FIELDS[c.field] : fieldByRef.get(c.field);
+    if (!source) {
+      if (typeof c.field === "number") errors.push(`${where}: campo padrão ${c.field} desconhecido (use -1, -2, -3, -4, -5, -6, -9 ou -10)`);
+      return;
+    }
+    const rule = CONDITION_SOURCE_TYPES[source.type];
+    if (!rule) {
+      errors.push(`${where}: campo "${source.title}" (${source.type}) não pode ser origem de condição`);
+      return;
+    }
+    if (!rule.comparators.includes(c.comparator)) {
+      errors.push(`${where}: comparador "${c.comparator}" não vale para ${source.type}. Use: ${rule.comparators.join(", ")}`);
+    }
+    const blank = c.comparator === "Está em branco" || c.comparator === "Não está em branco";
+    if (!blank && c.value === undefined && !c.values?.length) errors.push(`${where}: condição sem valor (use "value" ou "values")`);
+    if (rule.component === "OPTION_FILTER" && typeof c.field === "string") {
+      const options = (source as BlueprintField).options;
+      if (options?.length) {
+        const codes = new Set(options.map((o) => o.value));
+        for (const v of c.values ?? []) {
+          const code = typeof v === "object" && v !== null ? String(v.code) : String(v);
+          if (!codes.has(code) && !options.some((o) => o.label === code)) {
+            errors.push(`${where}: valor "${code}" não é opção de "${source.title}" (códigos: ${[...codes].join(", ")})`);
+          }
+        }
+      }
+    }
+    if (rule.component === "TEXT_FILTER" && ["NUMBER_FIELD", "CURRENCY_FIELD"].includes(source.type) && c.value !== undefined && Number.isNaN(Number(String(c.value).replace(",", ".")))) {
+      errors.push(`${where}: valor "${String(c.value)}" não é número`);
+    }
+  };
+
+  const checkConfig = (where: string, config: Record<string, unknown>, allowed: string[]) => {
+    for (const k of Object.keys(config)) {
+      if (!allowed.includes(k)) errors.push(`${where}: chave "${k}" não existe (aceitas: ${allowed.join(", ") || "nenhuma"})`);
+    }
+  };
+
+  for (const fl of bp.flows) {
+    const where = (x: string) => `fluxo ${fl.key} ${x}`;
+    const allFields = [["init", fl.init_fields], ...fl.steps.map((s) => [s.key, s.fields])] as Array<[string, BlueprintField[]]>;
+    for (const [form, fields] of allFields) for (const f of fields) {
+      (f.rules ?? []).forEach((r, i) => r.conditions.forEach((c, j) => checkCondition(where(`${form}.${f.key} regra ${i + 1} condição ${j + 1}`), c)));
+    }
+    fl.step_rules.forEach((r) => r.conditions.forEach((c, j) => checkCondition(where(`regra de etapa ${r.from}→${r.to} condição ${j + 1}`), c)));
+    for (const a of fl.automations) {
+      const w = where(`automação ${a.key}`);
+      // Veio de snapshot (`source_active` definido): a origem roda em produção, então id e chave
+      // fora do catálogo público (ação de IA, chave antiga) são reais. Escrita à mão: catálogo manda.
+      const strict = a.source_active === undefined;
+      const trigger = TRIGGERS[a.trigger_id];
+      if (!trigger) {
+        if (strict) errors.push(`${w}: trigger_id ${a.trigger_id} não existe (ver catálogo)`);
+      } else if (strict) {
+        checkConfig(`${w} trigger_config`, a.trigger_config, trigger.config);
+      }
+      a.actions.forEach((x, i) => {
+        const action = ACTIONS[x.action_id];
+        if (!action) {
+          if (strict) errors.push(`${w} ação ${i + 1}: action_id ${x.action_id} não existe (ver catálogo)`);
+        } else if (strict) {
+          checkConfig(`${w} ação ${i + 1} (${action.name})`, x.config, action.config);
+        }
+        (x.conditions ?? []).forEach((c, j) => checkCondition(`${w} ação ${i + 1} condição ${j + 1}`, c));
+      });
+    }
+    for (const p of fl.panels) for (const e of p.elements) {
+      const w = where(`painel ${p.key} "${e.title}"`);
+      if (!PANEL_ELEMENT_TYPES.includes(e.type)) errors.push(`${w}: tipo "${e.type}" desconhecido (use ${PANEL_ELEMENT_TYPES.join(", ")})`);
+      for (const k of Object.keys(e.props)) if (!PANEL_PROPS.includes(k)) errors.push(`${w}: prop "${k}" não existe (aceitas: ${PANEL_PROPS.join(", ")})`);
+      const calc = e.props.calc_function;
+      if (calc !== undefined && !["sum", "avg"].includes(String(calc))) errors.push(`${w}: calc_function "${String(calc)}" (use "sum" ou "avg")`);
+      (e.filter ?? []).forEach((c, j) => checkCondition(`${w} filtro ${j + 1}`, c));
+    }
+  }
+  return errors;
 }
