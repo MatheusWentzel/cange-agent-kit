@@ -7,6 +7,7 @@ import {
   type BlueprintCondition,
   type BlueprintField,
   type BlueprintFlow,
+  type BlueprintPanel,
   type BlueprintRegister
 } from "./blueprint.js";
 import {
@@ -45,6 +46,7 @@ export interface SnapshotOptions {
   /** Traz as linhas dos cadastros (padrão: não). */
   includeRows?: boolean;
   includeAutomations?: boolean;
+  includePanels?: boolean;
   name?: string;
 }
 
@@ -237,6 +239,20 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
         notes.push(`${where}: condição usa campo de fora do conjunto; regra não copiada.`);
         return undefined;
       }
+      if (field === -3 && (input.values?.length || input.value !== undefined)) {
+        notes.push(`${where}: condição por Responsável (usuário de outro ambiente) foi retirada.`);
+        continue;
+      }
+      if (field === -4 && input.values?.length) {
+        // Etapa: o código da opção é o id da etapa.
+        const steps = input.values.map((v) => sym.step.get(Number(typeof v === "object" && v !== null && "code" in v ? v.code : v)));
+        if (steps.some((x) => !x)) {
+          notes.push(`${where}: condição por etapa de fora do conjunto; regra não copiada.`);
+          return undefined;
+        }
+        out.push({ ...input, field, values: steps.map((ref) => ({ code: token(ref!, "id") })) } as BlueprintCondition);
+        continue;
+      }
       out.push({ ...input, field } as BlueprintCondition);
     }
     return out.length ? out : undefined;
@@ -287,7 +303,8 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
         fields: formFields(String(s.__key))
       })),
       step_rules: [],
-      automations: []
+      automations: [],
+      panels: []
     };
 
     // transições: o Cange deixa tudo aberto quando não há linha; só `isActive = '0'` bloqueia.
@@ -327,6 +344,11 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
         if (a.deleted === "S") continue;
         flow.automations.push(convertAutomation(a, ak(String(a.name ?? "automacao")), sym, `fluxo ${key}`, convertConditions));
       }
+    }
+    if (options.includePanels !== false) {
+      const panels = arr(await client.get("/panel/by-flow", { query: { flow_id: String(num(raw.id_flow)) } }).catch(() => []));
+      const pk = keyAllocator();
+      for (const panel of panels) flow.panels.push(convertPanel(panel, pk(String(panel.name ?? "painel")), sym, `fluxo ${key}`, convertConditions));
     }
     outFlows.push(flow);
   }
@@ -486,6 +508,80 @@ function convertAutomation(
   if (unresolved.length) out.unresolved = [...new Set(unresolved)];
   if (!actions.length) out.unresolved = [...(out.unresolved ?? []), `${where}: automação sem ações`];
   return out;
+}
+
+const PANEL_PROPS = [
+  "help_text",
+  "axis_x_field_id",
+  "axis_x_field_type",
+  "axis_y_field_id",
+  "axis_y_field_type",
+  "axis_y_field_variation",
+  "group_by_field_id",
+  "group_by_field_type",
+  "group_by_field_date",
+  "calc_function",
+  "accumulated",
+  "show_time",
+  "group_date",
+  "color",
+  "sort_by",
+  "pivot_config",
+  "top_limit"
+];
+
+function convertPanel(
+  panel: Rec,
+  key: string,
+  sym: Symbols,
+  where: string,
+  convertConditions: (raw: unknown, where: string) => BlueprintCondition[] | undefined
+): BlueprintPanel {
+  const elements = arr(panel.elements).map((e) => {
+    const unresolved: string[] = [];
+    const props: Rec = {};
+    for (const prop of PANEL_PROPS) {
+      const value = e[prop];
+      if (value === null || value === undefined) continue;
+      if (/_field_id$/.test(prop)) {
+        const n = num(value);
+        if (n === undefined || n <= 0) props[prop] = value;
+        else if (sym.field.get(n)) props[prop] = token(sym.field.get(n)!, "id", typeof value === "number");
+        else unresolved.push(`${prop}=${String(value)} (campo de fora do conjunto)`);
+        continue;
+      }
+      if (prop === "pivot_config") {
+        const text = typeof value === "string" ? value : JSON.stringify(value);
+        props[prop] = text
+          .replace(HASH_RE, (h) => (sym.hash.has(h) ? token(sym.hash.get(h)!, "name") : h))
+          .replace(/("(?:id_field|field_id|fieldId|axis_[a-z]+_field_id)"\s*:\s*"?)(\d+)/g, (all, pre: string, id: string) => {
+            const ref = sym.field.get(Number(id));
+            return ref ? `${pre}${token(ref, "id")}` : all;
+          });
+        continue;
+      }
+      props[prop] = value;
+    }
+    const label = `${where} painel "${String(panel.name)}" elemento "${String(e.title)}"`;
+    const filter = e.filter ? convertConditions(e.filter, label) : undefined;
+    if (e.filter && parseList(e.filter).length > 0 && !filter) unresolved.push("filtro usa campo de fora do conjunto");
+    return {
+      title: String(e.title ?? ""),
+      type: String(e.type),
+      layout: { x: num(e.pos_axis_x) ?? 0, y: num(e.pos_axis_y) ?? 0, w: num(e.width) ?? 6, h: num(e.height) ?? 2 },
+      props,
+      ...(filter ? { filter } : {}),
+      ...(unresolved.length ? { unresolved } : {})
+    };
+  });
+  return {
+    key,
+    name: String(panel.name ?? key),
+    ...(txt(panel.description) ? { description: String(panel.description) } : {}),
+    ...(txt(panel.icon) ? { icon: String(panel.icon) } : {}),
+    ...(txt(panel.color) ? { color: String(panel.color) } : {}),
+    elements
+  };
 }
 
 const DROP = Symbol("drop");

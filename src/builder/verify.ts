@@ -24,7 +24,7 @@ export async function verify(
   const problems: string[] = [];
   const P = (m: string) => problems.push(m);
   const id = (ref: string) => manifest.items[ref]?.id;
-  const count = { flows: 0, steps: 0, fields: 0, registers: 0, edges: 0, rules: 0, automations: 0 };
+  const count = { flows: 0, steps: 0, fields: 0, registers: 0, edges: 0, rules: 0, automations: 0, panels: 0, elements: 0 };
 
   for (const r of bp.registers) {
     const rid = id(registerRef(r.key));
@@ -101,6 +101,20 @@ export async function verify(
     const stepRules = steps.flatMap((s) => list(s.conditionals)).filter((c) => c.type === "step" && c.deleted !== "S").length;
     if (stepRules < fl.step_rules.length) P(`fluxo ${fl.key}: ${stepRules} regras de etapa, esperado ${fl.step_rules.length}`);
 
+    if (fl.panels.length) {
+      const panels = list(await client.get("/panel/by-flow", { query: { flow_id: String(fidFlow) } }).catch(() => []));
+      for (const p of fl.panels) {
+        const want = manifest.done[`panel:${fl.key}.${p.key}`];
+        const got = typeof want === "number" ? panels.find((x) => num(x.id_panel) === want) : panels.find((x) => x.name === p.name);
+        if (!got) { P(`painel ${fl.key}.${p.key}: não encontrado`); continue; }
+        count.panels++;
+        const expected = p.elements.filter((e) => !e.unresolved?.length).length;
+        const live = list(got.elements).length;
+        count.elements += live;
+        if (live !== expected) P(`painel ${fl.key}.${p.key}: ${live} elementos, esperado ${expected}`);
+      }
+    }
+
     if (fl.automations.length) {
       const autos = list(await client.get("/automation/by-flow", { query: { flow_id: String(fidFlow) } }).catch(() => []));
       for (const a of fl.automations) {
@@ -114,7 +128,7 @@ export async function verify(
   }
 
   const text = [
-    `cadastros ${count.registers} · fluxos ${count.flows} · etapas ${count.steps} · campos ${count.fields} · transições abertas ${count.edges} · regras de campo ${count.rules} · automações ${count.automations}`,
+    `cadastros ${count.registers} · fluxos ${count.flows} · etapas ${count.steps} · campos ${count.fields} · transições abertas ${count.edges} · regras de campo ${count.rules} · automações ${count.automations} · painéis ${count.panels} (${count.elements} elementos)`,
     problems.length ? `PROBLEMAS (${problems.length}):\n- ${problems.join("\n- ")}` : "OK: o ambiente bate com o blueprint"
   ].join("\n");
   return { problems, text };

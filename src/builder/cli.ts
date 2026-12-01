@@ -45,6 +45,7 @@ program
   .option("--registers <ids>", "ids de cadastros extras")
   .option("--no-linked-registers", "não traz os cadastros usados pelos campos de ligação")
   .option("--no-automations", "não traz automações")
+  .option("--no-panels", "não traz painéis")
   .option("--name <name>", "nome do blueprint")
   .requiredOption("--out <path>", "arquivo de saída")
   .action(async (opts) => {
@@ -55,6 +56,7 @@ program
       registerIds: ids(opts.registers),
       includeLinkedRegisters: opts.linkedRegisters,
       includeAutomations: opts.automations,
+      includePanels: opts.panels,
       name: opts.name
     });
     const { errors } = validateBlueprint(bp);
@@ -65,7 +67,7 @@ program
         {
           out: opts.out,
           registers: bp.registers.map((r) => `${r.key} (${r.fields.length} campos)`),
-          flows: bp.flows.map((f) => `${f.key}: ${f.steps.length} etapas, ${count(f)} campos, ${f.automations.length} automações, ${f.step_rules.length} regras de etapa`),
+          flows: bp.flows.map((f) => `${f.key}: ${f.steps.length} etapas, ${count(f)} campos, ${f.automations.length} automações, ${f.step_rules.length} regras de etapa, ${f.panels.length} painéis (${f.panels.reduce((n, p) => n + p.elements.length, 0)} elementos)`),
           notes: bp.notes.length,
           automations_unresolved: bp.flows.flatMap((f) => f.automations.filter((a) => a.unresolved?.length).map((a) => `${f.key}.${a.key}`)).length,
           schema_errors: errors

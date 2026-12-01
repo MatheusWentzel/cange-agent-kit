@@ -96,7 +96,8 @@ export type Op =
   | { id: string; kind: "autocomplete.set"; label: string; field: string; flow: string }
   | { id: string; kind: "cardconfig.set"; label: string; field: string }
   | { id: string; kind: "rows.insert"; label: string; register: string; from: number; count: number }
-  | { id: string; kind: "automation.create"; label: string; flow: string; automation: string; active: boolean };
+  | { id: string; kind: "automation.create"; label: string; flow: string; automation: string; active: boolean }
+  | { id: string; kind: "panel.create"; label: string; flow: string; panel: string };
 
 export interface PlanFile {
   version: 1;
@@ -308,6 +309,16 @@ export async function plan(
     }
   }
 
+  // ---------- painéis ----------
+  for (const fl of bp.flows) {
+    for (const p of fl.panels) {
+      if (manifest.done[`panel:${fl.key}.${p.key}`]) continue;
+      const pending = p.elements.filter((e) => e.unresolved?.length);
+      if (pending.length) warnings.push(`painel ${fl.key}.${p.key}: ${pending.length} elemento(s) ficam de fora (${pending.map((e) => `"${e.title}"`).join(", ")})`);
+      ops.push({ id: `panel:${fl.key}.${p.key}`, kind: "panel.create", flow: fl.key, panel: p.key, label: `criar painel "${p.name}" (${p.elements.length - pending.length} elementos)` });
+    }
+  }
+
   // ---------- automações (sempre por último) ----------
   for (const fl of bp.flows) {
     for (const a of fl.automations) {
@@ -325,7 +336,7 @@ export async function plan(
   // Refs dentro de texto (fórmula, automação) precisam existir no manifesto ou neste plano.
   const willExist = new Set<string>([...Object.keys(manifest.items), ...ops.flatMap((o) => ("ref" in o ? [o.ref] : []))]);
   for (const fl of bp.flows) {
-    for (const ref of collectRefs([fl.automations, fl.init_fields, fl.steps])) {
+    for (const ref of collectRefs([fl.automations, fl.init_fields, fl.steps, fl.panels])) {
       if (!willExist.has(ref) && !ref.startsWith("fm:")) blocked.push(`fluxo ${fl.key}: ref ${ref} não existirá no destino`);
     }
   }
@@ -402,6 +413,7 @@ export async function apply(
     field: typeof c.field === "number" ? c.field : resolver.id(c.field) ?? fail(`campo ${c.field} sem id`)
   });
 
+  const structures = new Map<number, ReturnType<typeof readFlowStructure>>();
   let done = 0;
   let failedAt: string | undefined;
   let error: string | undefined;
@@ -543,9 +555,33 @@ export async function apply(
           }
           break;
         }
+        case "panel.create": {
+          const fl = findFlow(bp, op.flow);
+          const p = fl.panels.find((x) => x.key === op.panel)!;
+          const idFlow = manifest.items[flowRef(op.flow)]!.id;
+          const elements = [];
+          for (const e of p.elements) {
+            if (e.unresolved?.length) continue;
+            elements.push({
+              hash: crypto.randomBytes(20).toString("hex"),
+              title: e.title,
+              type: e.type,
+              pos_axis_x: e.layout.x,
+              pos_axis_y: e.layout.y,
+              width: e.layout.w,
+              height: e.layout.h,
+              ...resolveTokens(e.props, resolver),
+              ...(e.filter ? { filter: JSON.stringify(await conditionItems(session, idFlow, e.filter, resolver, structures)) } : {})
+            });
+          }
+          const d = data(await client.post("/panel", { body: { name: p.name, description: p.description ?? "", flow_id: idFlow, ...(p.icon ? { icon: p.icon } : {}), ...(p.color ? { color: p.color } : {}), elements } }));
+          manifest.done[op.id] = num(d.id_panel) ?? true;
+          record(op.id, undefined, num(d.id_panel));
+          break;
+        }
         case "automation.create": {
           const a = findFlow(bp, op.flow).automations.find((x) => x.key === op.automation)!;
-          const id = await createAutomation(session, ctx, op.flow, a, op.active, resolver);
+          const id = await createAutomation(session, ctx, op.flow, a, op.active, resolver, structures);
           manifest.done[op.id] = id ?? true;
           record(op.id, undefined, id);
           break;
@@ -636,30 +672,44 @@ async function createField(
   return { id: got.id, name: got.name, formId };
 }
 
+/** Monta os itens de condição como a tela grava (selectedField completo), lendo o fluxo de destino. */
+async function conditionItems(
+  session: BuilderSession,
+  idFlow: number,
+  conditions: BlueprintCondition[],
+  resolver: RefResolver,
+  structures: Map<number, ReturnType<typeof readFlowStructure>>
+): Promise<unknown[]> {
+  if (!structures.has(idFlow)) {
+    structures.set(idFlow, readFlowStructure(await session.kit.client.get<unknown>("/flow", { query: { id_flow: String(idFlow), removeStepsCondicionals: "true" } })));
+  }
+  const structure = structures.get(idFlow);
+  if (!structure) throw new Error(`não consegui ler o fluxo ${idFlow}`);
+  const lookups = { usersByForm: async () => [], registerOfEntry: async () => undefined, flowOfCard: async () => undefined };
+  const items = [];
+  for (const [i, c] of conditions.entries()) {
+    const resolved = resolveTokens(c, resolver);
+    const input = { ...resolved, field: typeof c.field === "number" ? c.field : resolver.id(c.field) ?? fail(`condição: ${c.field} sem id`) };
+    items.push(await buildConditionItem(structure, input as never, i, lookups, { kind: "field", keepMisexecuted: false, preserveValues: false }));
+  }
+  return items;
+}
+
 async function createAutomation(
   session: BuilderSession,
   ctx: Ctx,
   flowKey: string,
   a: BlueprintAutomation,
   active: boolean,
-  resolver: RefResolver
+  resolver: RefResolver,
+  structures: Map<number, ReturnType<typeof readFlowStructure>>
 ): Promise<number | undefined> {
   const hash = () => crypto.randomBytes(20).toString("hex");
   const trigger = resolveTokens(a.trigger_config, resolver);
   const idFlow = ctx.manifest.items[flowRef(flowKey)]!.id;
-  // Condição de ação: o item é montado como a tela grava (selectedField completo), a partir do destino.
-  let structure: ReturnType<typeof readFlowStructure>;
-  const conditionsOf = async (conditions: BlueprintCondition[]) => {
-    structure ??= readFlowStructure(await session.kit.client.get<unknown>("/flow", { query: { id_flow: String(idFlow) } }));
-    if (!structure) throw new Error(`automação ${a.key}: não consegui ler o fluxo ${idFlow}`);
-    const lookups = { usersByForm: async () => [], registerOfEntry: async () => undefined, flowOfCard: async () => undefined };
-    const items = [];
-    for (const [i, c] of conditions.entries()) {
-      const input = { ...c, field: typeof c.field === "number" ? c.field : resolver.id(c.field) ?? fail(`condição: ${c.field} sem id`) };
-      items.push(await buildConditionItem(structure, input as never, i, lookups, { kind: "field", keepMisexecuted: false, preserveValues: false }));
-    }
-    return [{ name: "condition", value: JSON.stringify(items) }];
-  };
+  const conditionsOf = async (conditions: BlueprintCondition[]) => [
+    { name: "condition", value: JSON.stringify(await conditionItems(session, idFlow, conditions, resolver, structures)) }
+  ];
   const actions = [];
   for (const [i, x] of a.actions.entries()) {
     actions.push({

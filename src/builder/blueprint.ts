@@ -149,6 +149,32 @@ export const automationSchema = z
   })
   .strict();
 
+/** Elemento de painel (gráfico, número, tabela). Campos dos eixos são ref de campo ou campo padrão (<= 0). */
+export const panelElementSchema = z
+  .object({
+    title: z.string(),
+    type: z.string().min(1),
+    layout: z
+      .object({ x: z.number().int(), y: z.number().int(), w: z.number().int(), h: z.number().int() })
+      .strict(),
+    /** axis_x_field_id, calc_function, group_date, sort_by, pivot_config... (com tokens nos ids). */
+    props: z.record(z.string(), z.unknown()).default({}),
+    filter: z.array(conditionSchema).optional(),
+    unresolved: z.array(z.string()).optional()
+  })
+  .strict();
+
+export const panelSchema = z
+  .object({
+    key,
+    name: z.string().min(1),
+    description: z.string().optional(),
+    icon: z.string().optional(),
+    color: z.string().optional(),
+    elements: z.array(panelElementSchema).default([])
+  })
+  .strict();
+
 export const flowSchema = z
   .object({
     key,
@@ -167,7 +193,8 @@ export const flowSchema = z
      */
     transitions: z.array(z.tuple([key, key])).optional(),
     step_rules: z.array(stepRuleSchema).default([]),
-    automations: z.array(automationSchema).default([])
+    automations: z.array(automationSchema).default([]),
+    panels: z.array(panelSchema).default([])
   })
   .strict();
 
@@ -213,6 +240,7 @@ export type BlueprintField = z.infer<typeof fieldSchema>;
 export type BlueprintRegister = z.infer<typeof registerSchema>;
 export type BlueprintAutomation = z.infer<typeof automationSchema>;
 export type BlueprintCondition = z.infer<typeof conditionSchema>;
+export type BlueprintPanel = z.infer<typeof panelSchema>;
 
 /** Validação semântica além do schema: chaves únicas e refs que existem no próprio blueprint. */
 export function validateBlueprint(input: unknown): { blueprint: Blueprint; errors: string[] } {
@@ -293,6 +321,13 @@ export function validateBlueprint(input: unknown): { blueprint: Blueprint; error
     for (const rule of fl.step_rules) {
       if (!steps.has(rule.from) || !steps.has(rule.to)) errors.push(`fluxo ${fl.key}: regra ${rule.from}→${rule.to} com etapa que não existe`);
       for (const c of rule.conditions) checkRef(`fluxo ${fl.key} regra ${rule.from}→${rule.to}`, c.field);
+    }
+    dup(`fluxo ${fl.key} (painéis)`, fl.panels.map((p) => p.key));
+    for (const p of fl.panels) {
+      for (const e of p.elements) {
+        tokenRefs(`painel ${fl.key}.${p.key} "${e.title}"`, e.props);
+        for (const c of e.filter ?? []) checkRef(`painel ${fl.key}.${p.key} "${e.title}" (filtro)`, c.field);
+      }
     }
     for (const a of fl.automations) {
       tokenRefs(`automação ${fl.key}.${a.key}`, [a.trigger_config, a.actions.map((x) => x.config)]);
