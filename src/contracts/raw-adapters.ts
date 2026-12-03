@@ -372,6 +372,7 @@ export function summarizeCard(raw: unknown): CardSummary {
     fieldValues: flattenedFields,
     fields: flattenedFields,
     archived: pickBoolean(record, ["archived"]),
+    ...summarizeChecklists(record.checklists),
     complete: pickBoolean(record, ["complete"])
   });
 }
@@ -655,4 +656,30 @@ function compactDefined<T extends Record<string, unknown>>(record: T): T {
 
 function isDefined<T>(value: T | undefined): value is T {
   return value !== undefined;
+}
+
+/** Teto de itens de checklist no resumo do cartão (somando todos os checklists). */
+export const CARD_CHECKLIST_ITEMS_MAX = 60;
+
+/**
+ * Checklists do `GET /card/` (a rota carrega `checklists[].checklist_items[]`): nome, itens
+ * na ordem da tela, feitos e total. Sem checklist = nada (a chave nem aparece). Pura.
+ */
+export function summarizeChecklists(value: unknown): { checklists?: import("./types.js").CardChecklistSummary[] } {
+  if (!Array.isArray(value) || value.length === 0) return {};
+  const lists = [...(value as Array<Record<string, unknown>>)].sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0));
+  let budget = CARD_CHECKLIST_ITEMS_MAX;
+  const checklists = lists.map((l) => {
+    const items = [...(Array.isArray(l.checklist_items) ? (l.checklist_items as Array<Record<string, unknown>>) : [])]
+      .sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0));
+    const shown = items.slice(0, Math.max(0, budget));
+    budget -= shown.length;
+    return {
+      name: typeof l.name === "string" && l.name.trim() ? l.name.trim() : "Checklist",
+      done: items.filter((i) => String(i.checked ?? "") === "S").length,
+      total: items.length,
+      items: shown.map((i) => ({ item: String(i.description ?? "").trim(), done: String(i.checked ?? "") === "S" }))
+    };
+  });
+  return { checklists };
 }

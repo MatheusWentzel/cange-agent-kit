@@ -100,7 +100,7 @@ export function registerCardGetCommand(cardCommand: Command): void {
     envelope:
       "{ summary } (default; + requestedFieldIds com --field-ids) — com --raw: { raw, summary } com vínculos compactados; --raw-full: raw intocado",
     fieldsLocation:
-      "campos legíveis (title, stepName, fieldValues) vivem em `summary`; `raw` é a resposta crua da API (opt-in)",
+      "campos legíveis (title, stepName, fieldValues, checklists) vivem em `summary`; `raw` é a resposta crua da API (opt-in)",
     example: "card get --flow-id 192 --card-id 1096611"
   });
 }

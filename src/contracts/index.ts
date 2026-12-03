@@ -8,6 +8,7 @@ import { createCardsContracts } from "./cards.js";
 import { createCommentsContracts } from "./comments.js";
 import { createConditionalsContracts } from "./conditionals.js";
 import { createDiscoveryContracts } from "./discovery.js";
+import { createEmailsContracts } from "./emails.js";
 import { createFieldsContracts } from "./fields.js";
 import { createFlowCardsContracts } from "./flowCards.js";
 import { createFlowQueryContracts } from "./flowQuery.js";
@@ -30,6 +31,7 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
   const fields = createFieldsContracts(params.client);
   const cards = createCardsContracts(params.client);
   const comments = createCommentsContracts(params.client);
+  const emails = createEmailsContracts(params.client);
   const notifications = createNotificationsContracts(params.client);
   const attachments = createAttachmentsContracts(params.client);
   const artifacts = createArtifactsContracts(params.client);
@@ -123,6 +125,8 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
     getAttachmentsByIds: attachments.getAttachmentsByIds,
     getAttachmentDownload: attachments.getAttachmentDownload,
     listCommentsByCard: comments.listCommentsByCard,
+    listCardEmails: emails.listCardEmails,
+    getCardEmail: emails.getCardEmail,
     flowBuildPing: flowV2Build.ping,
     listFlowBuildFieldTypes: flowV2Build.listFieldTypes,
     getFlowBuildFieldTypeDescriptor: flowV2Build.getFieldTypeDescriptor,

@@ -205,7 +205,7 @@ export function registerCardReadCommand(cardCommand: Command): void {
 
   annotateCommand(command, {
     envelope:
-      "Enxuto (padrão): { cardId, title, flowId, flowName, stepId, stepName, due (\"27/10/2026 00:00\", hora de Brasília, ou null), completedAt?, responsible ({id, name} ou null), tags ([{id, name}], sem etiqueta = []), archived, complete, fields: [{id, title, value} | {id, title, cards: [{cardId, label}]} | {id, title, entries: [{entryId, label}]}] } (rich text em markdown; valor acima de 600 caracteres sai cortado com a dica do --fields; --fields \"<título>\" traz só esses campos, inteiros; --field-ids devolve o valor original). " +
+      "Enxuto (padrão): { cardId, title, flowId, flowName, stepId, stepName, due (\"27/10/2026 00:00\", hora de Brasília, ou null), completedAt?, responsible ({id, name} ou null), tags ([{id, name}], sem etiqueta = []), archived, complete, checklists? ([{name, done, total, items: [{item, done}]}], só quando o cartão tem checklist), fields: [{id, title, value} | {id, title, cards: [{cardId, label}]} | {id, title, entries: [{entryId, label}]}] } (rich text em markdown; valor acima de 600 caracteres sai cortado com a dica do --fields; --fields \"<título>\" traz só esses campos, inteiros; --field-ids devolve o valor original). " +
       "Com --full: { cardId, title, flowId, flowName, stepId, stepName, createdAt, archived, complete, fieldValues, links?, registerLinks? } — com --card-ids: { count, ok, errors, notAttempted?, aborted?, cards: [<mesmo shape>; card que falhou vira {cardId, error}] }. Lote parcial sai com exit code 5; lote em que NADA foi lido sai com a categoria do erro (ex.: 4). Em 429 o lote PARA e o restante volta como notAttempted.",
     fieldsLocation:
       "fieldValues: chave = field id, valor = texto legível (multi-valor vira array). links: vínculos COMBO_BOX_FLOW_FIELD — [{cardId, label}] (acha os FILHOS de um pai). registerLinks: COMBO_BOX_REGISTER_FIELD — [{entryId, label}] (o entryId pronto p/ usar em campo de register de outro card)",
@@ -257,6 +257,7 @@ function buildLeanRead(
     archived: s.archived,
     complete: s.complete,
     fieldValues,
+    ...(s.checklists ? { checklists: s.checklists } : {}),
     ...(extracted.links && Object.keys(extracted.links).length > 0
       ? { links: extracted.links }
       : {}),
@@ -335,7 +336,8 @@ function buildAgentRead(
     tags: state.tags,
     archived: s.archived,
     complete: s.complete,
-    fields
+    fields,
+    ...(s.checklists ? { checklists: s.checklists } : {})
   };
 }
 

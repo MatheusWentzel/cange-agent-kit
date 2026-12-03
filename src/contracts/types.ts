@@ -74,6 +74,18 @@ export interface CardSummary {
   fields?: Record<string, unknown>;
   archived?: boolean;
   complete?: boolean;
+  /**
+   * Checklists do cartão (aba Checklist da tela), na ordem da tela. Sem checklist = ausente.
+   * `done`/`total` contam todos os itens; `items` traz até 60 no total.
+   */
+  checklists?: CardChecklistSummary[];
+}
+
+export interface CardChecklistSummary {
+  name: string;
+  done: number;
+  total: number;
+  items: Array<{ item: string; done: boolean }>;
 }
 
 export interface FlowViewSortItem {
