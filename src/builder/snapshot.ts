@@ -149,6 +149,11 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
     registersRaw.push({ raw, key, fields });
   }
 
+  const typeById = new Map<number, string>();
+  for (const f of flows) for (const form of f.forms) for (const field of form.fields) typeById.set(num(field.id_field)!, String(field.type));
+  for (const r of registersRaw) for (const field of r.fields) typeById.set(num(field.id_field)!, String(field.type));
+  const USER_TYPES = new Set(["COMBO_BOX_USER_FIELD", "REQUESTER_FIELD"]);
+
   // ---------- autocompletar entre fluxos (fica em field_map_ac, só vem com o fluxo-pai) ----------
   // Para cada fluxo do conjunto que liga para outro fluxo do conjunto, lê o filho no contexto do pai.
   const acMaps = new Map<number, Rec[]>(); // id_field (filho) -> map_ac
@@ -284,6 +289,11 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
         notes.push(`${where}: condição usa campo de fora do conjunto; regra não copiada.`);
         return undefined;
       }
+      const isUserField = typeof idField === "number" && idField > 0 && USER_TYPES.has(typeById.get(idField) ?? "");
+      if (isUserField && input.values?.some((v) => String(typeof v === "object" && v !== null && "code" in v ? v.code : v) !== "-1")) {
+        notes.push(`${where}: condição por usuário específico (de outro ambiente); regra não copiada.`);
+        return undefined;
+      }
       if (field === -3 && (input.values?.length || input.value !== undefined)) {
         notes.push(`${where}: condição por Responsável (usuário de outro ambiente) foi retirada.`);
         continue;
@@ -300,12 +310,12 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
       }
       out.push({ ...input, field } as BlueprintCondition);
     }
-    return out.length ? out : undefined;
+    return out; // [] = todas as condições vazias (a tela ignora): sem filtro/condição
   };
 
   const convertRule = (c: Rec, where: string) => {
     const conditions = convertConditions(c.conditions_items, where);
-    if (!conditions) return undefined;
+    if (!conditions?.length) return undefined;
     return { action: (String(c.action) === "2" ? "2" : "1") as "1" | "2", conditions };
   };
 
@@ -373,7 +383,7 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
       if (c.type !== "step" || c.deleted === "S") continue;
       const from = sym.step.get(num(c.flow_step_parent_id) ?? -1);
       const conditions = convertConditions(c.conditions_items, `fluxo ${key} regra de etapa ${c.id_conditional}`);
-      if (!from || !conditions) continue;
+      if (!from || !conditions?.length) continue;
       flow.step_rules.push({
         from: from.split(".").pop()!,
         to: String(s.__key),
@@ -524,7 +534,8 @@ function convertAutomation(
       let conditions: BlueprintCondition[] | undefined;
       if (condRaw !== undefined) {
         conditions = convertConditions(condRaw, `${where} automação "${String(a.name)}"`);
-        if (!conditions) unresolved.push("condição da ação usa campo de fora do conjunto");
+        if (!conditions) unresolved.push("condição: a condição da ação usa campo ou usuário de fora do conjunto");
+        else if (!conditions.length) conditions = undefined;
       }
       return {
         action_id: num(x.action_id)!,
@@ -590,8 +601,9 @@ function convertPanel(
       props[prop] = value;
     }
     const label = `${where} painel "${String(panel.name)}" elemento "${String(e.title)}"`;
-    const filter = e.filter ? convertConditions(e.filter, label) : undefined;
-    if (e.filter && parseList(e.filter).length > 0 && !filter) unresolved.push("filtro usa campo de fora do conjunto");
+    const converted = e.filter ? convertConditions(e.filter, label) : [];
+    if (converted === undefined) unresolved.push("filtro usa campo de fora do conjunto");
+    const filter = converted?.length ? converted : undefined;
     return {
       title: String(e.title ?? ""),
       type: String(e.type),

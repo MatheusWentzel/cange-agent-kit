@@ -118,6 +118,7 @@ export async function verify(
     if (fl.automations.length) {
       const autos = list(await client.get("/automation/by-flow", { query: { flow_id: String(fidFlow) } }).catch(() => []));
       for (const a of fl.automations) {
+        if (a.unresolved?.some((u) => u.startsWith("condição"))) continue; // pulada de propósito no plan
         const want = manifest.done[`automation:${fl.key}.${a.key}`];
         if (!want) { P(`automação ${fl.key}.${a.key}: não criada`); continue; }
         const got = typeof want === "number" ? autos.find((x) => num(x.id_automation) === want) : autos.find((x) => x.name === a.name);

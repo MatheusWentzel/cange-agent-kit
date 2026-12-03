@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 
 import { FIELD_TYPES_FOR_API } from "../schemas/flowV2Build.js";
-import { buildConditionItem, readFlowStructure } from "../utils/conditionalBuilder.js";
+import { buildConditionItem, CONDITION_SOURCE_TYPES, readFlowStructure, standardFields } from "../utils/conditionalBuilder.js";
 
 import {
   type Blueprint,
@@ -325,6 +325,10 @@ export async function plan(
       if (manifest.done[`automation:${fl.key}.${a.key}`]) continue;
       if (a.actions.some((x) => x.action_id <= 0)) {
         warnings.push(`automação ${fl.key}.${a.key}: sem ações válidas; não será criada.`);
+        continue;
+      }
+      if (a.unresolved?.some((u) => u.startsWith("condição"))) {
+        warnings.push(`automação ${fl.key}.${a.key} NÃO será criada: a condição não pôde ser copiada (sem ela a ação rodaria para todo cartão). Refazer pela tela.`);
         continue;
       }
       const active = a.active && !(a.unresolved?.length);
@@ -708,17 +712,27 @@ async function conditionItems(
   for (const [i, c] of conditions.entries()) {
     const resolved = resolveTokens(c, resolver);
     const input = { ...resolved, field: typeof c.field === "number" ? c.field : resolver.id(c.field) ?? fail(`condição: ${c.field} sem id`) };
-    const special = mode === "panel" && typeof input.field === "number" ? panelOnlyField(input.field, structure) : undefined;
+    // Painel: o filtro tem semântica própria (data relativa, campos padrão extras), então o item é
+    // montado direto no formato que o painel grava, sem as checagens de regra de campo.
+    const special =
+      mode !== "panel"
+        ? undefined
+        : typeof input.field === "number" && input.field < 0
+          ? (panelOnlyField(input.field, structure) ?? standardFields(structure).find((f) => Number(f.id_field) === input.field))
+          : structure.fields.find((f) => Number(f.id_field) === Number(input.field));
+    if (mode === "panel" && !special) throw new Error(`filtro de painel: campo ${String(input.field)} não está no fluxo ${idFlow}`);
     if (special) {
       // Mesmo formato dos filtros de painel gravados pela tela.
       const codes = (input.values ?? []).map((v) => String(typeof v === "object" && v !== null && "code" in v ? (v as { code: unknown }).code : v));
-      const component = String(special.type).includes("DATE") ? "DATE_FILTER" : String(special.type).includes("COMBO") ? "OPTION_FILTER" : "TEXT_FILTER";
+      const component =
+        CONDITION_SOURCE_TYPES[String(special.type)]?.component ??
+        (String(special.type).includes("DATE") ? "DATE_FILTER" : String(special.type).includes("COMBO") ? "OPTION_FILTER" : "TEXT_FILTER");
       items.push({
         index: i,
         value: input.value !== undefined ? String(input.value) : "",
         fields: [],
         comparators: [],
-        selectedField: special,
+        selectedField: { ...special, conditionals: [] },
         selectedComparator: input.comparator,
         valueOptions: codes,
         nameComponent: component
