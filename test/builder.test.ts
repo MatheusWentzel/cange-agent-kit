@@ -157,3 +157,11 @@ describe("ícone", () => {
     expect(errors).not.toMatch(/FaTools/);
   });
 });
+
+describe("referência circular", () => {
+  it("recusa campo de ligação para o próprio fluxo", () => {
+    const bp = minimal() as any;
+    bp.flows[0].steps[1].fields = [{ key: "pai", type: "COMBO_BOX_FLOW_FIELD", title: "Pai", link: { target: "fl:pedidos" } }];
+    expect(validateBlueprint(bp).errors.join("\n")).toMatch(/referência circular/);
+  });
+});

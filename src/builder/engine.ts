@@ -575,7 +575,7 @@ export async function apply(
               width: e.layout.w,
               height: e.layout.h,
               ...resolveTokens(e.props, resolver),
-              ...(e.filter ? { filter: JSON.stringify(await conditionItems(session, idFlow, e.filter, resolver, structures)) } : {})
+              ...(e.filter ? { filter: JSON.stringify(await conditionItems(session, idFlow, e.filter, resolver, structures, "panel")) } : {})
             });
           }
           const d = data(await client.post("/panel", { body: { name: p.name, description: p.description ?? "", flow_id: idFlow, ...(p.icon ? { icon: p.icon } : {}), ...(p.color ? { color: p.color } : {}), elements } }));
@@ -677,12 +677,26 @@ async function createField(
 }
 
 /** Monta os itens de condição como a tela grava (selectedField completo), lendo o fluxo de destino. */
+/** Campos padrão que só o filtro de PAINEL oferece (regra de campo/etapa/automação não). */
+function panelOnlyField(id: number, structure: NonNullable<ReturnType<typeof readFlowStructure>>): Rec | undefined {
+  const stepOptions = structure.steps.map((step, index) => ({ value: String(step.id_step), label: String(step.name), order: String(index) }));
+  const defs: Record<number, Rec> = {
+    [-5]: { type: "COMBO_BOX_FIELD", title: "Etiqueta", options: [] },
+    [-6]: { type: "COMBO_BOX_USER_FIELD", title: "Criado por" },
+    [-9]: { type: "DATE_PICKER_FIELD", title: "Data de Conclusão" },
+    [-10]: { type: "COMBO_BOX_FIELD", title: "Etapa percorrida", options: stepOptions }
+  };
+  const def = defs[id];
+  return def ? { id_field: id, name: String(id), index: id, description: def.title, ...def } : undefined;
+}
+
 async function conditionItems(
   session: BuilderSession,
   idFlow: number,
   conditions: BlueprintCondition[],
   resolver: RefResolver,
-  structures: Map<number, ReturnType<typeof readFlowStructure>>
+  structures: Map<number, ReturnType<typeof readFlowStructure>>,
+  mode: "field" | "panel" = "field"
 ): Promise<unknown[]> {
   if (!structures.has(idFlow)) {
     structures.set(idFlow, readFlowStructure(await session.kit.client.get<unknown>("/flow", { query: { id_flow: String(idFlow), removeStepsCondicionals: "true" } })));
@@ -694,6 +708,23 @@ async function conditionItems(
   for (const [i, c] of conditions.entries()) {
     const resolved = resolveTokens(c, resolver);
     const input = { ...resolved, field: typeof c.field === "number" ? c.field : resolver.id(c.field) ?? fail(`condição: ${c.field} sem id`) };
+    const special = mode === "panel" && typeof input.field === "number" ? panelOnlyField(input.field, structure) : undefined;
+    if (special) {
+      // Mesmo formato dos filtros de painel gravados pela tela.
+      const codes = (input.values ?? []).map((v) => String(typeof v === "object" && v !== null && "code" in v ? (v as { code: unknown }).code : v));
+      const component = String(special.type).includes("DATE") ? "DATE_FILTER" : String(special.type).includes("COMBO") ? "OPTION_FILTER" : "TEXT_FILTER";
+      items.push({
+        index: i,
+        value: input.value !== undefined ? String(input.value) : "",
+        fields: [],
+        comparators: [],
+        selectedField: special,
+        selectedComparator: input.comparator,
+        valueOptions: codes,
+        nameComponent: component
+      });
+      continue;
+    }
     items.push(await buildConditionItem(structure, input as never, i, lookups, { kind: "field", keepMisexecuted: false, preserveValues: false }));
   }
   return items;

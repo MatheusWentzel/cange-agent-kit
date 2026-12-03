@@ -149,6 +149,32 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
     registersRaw.push({ raw, key, fields });
   }
 
+  // ---------- autocompletar entre fluxos (fica em field_map_ac, só vem com o fluxo-pai) ----------
+  // Para cada fluxo do conjunto que liga para outro fluxo do conjunto, lê o filho no contexto do pai.
+  const acMaps = new Map<number, Rec[]>(); // id_field (filho) -> map_ac
+  const flowIdsInSet = new Set(flows.map((f) => num(f.raw.id_flow)!));
+  for (const parent of flows) {
+    const parentId = num(parent.raw.id_flow)!;
+    const children = new Set<number>();
+    for (const form of parent.forms) for (const field of form.fields) {
+      const target = num(field.flow_id);
+      if (field.type === "COMBO_BOX_FLOW_FIELD" && target && flowIdsInSet.has(target) && target !== parentId) children.add(target);
+    }
+    for (const childId of children) {
+      const raw = await client
+        .get<Rec>("/flow", { query: { id_flow: String(childId), withAutoComplete: "true", flow_parent_id: String(parentId) } })
+        .catch(() => undefined);
+      const fields = [
+        ...arr((raw?.form_init as Rec)?.fields),
+        ...arr(raw?.flow_steps).flatMap((st) => arr((st.form as Rec)?.fields))
+      ];
+      for (const field of fields) {
+        const maps = arr(field.map_ac).filter((m) => num(m.flow_map_id) === parentId);
+        if (maps.length) acMaps.set(num(field.id_field)!, [...(acMaps.get(num(field.id_field)!) ?? []), ...maps]);
+      }
+    }
+  }
+
   // ---------- pré-passe: ligações para fora do conjunto saem das tabelas de símbolo ----------
   const dropOutside = (field: Rec) => {
     const type = String(field.type);
@@ -217,6 +243,21 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
         if (child && sym.field.get(child)) out.autocomplete.child = sym.field.get(child)!;
         if (typeof from === "string" && from.startsWith("f:")) out.autocomplete.flow = `fl:${from.slice(2).split(".")[0]}`;
       }
+    }
+    const maps = acMaps.get(num(field.id_field) ?? -1) ?? [];
+    if (!out.autocomplete && maps.length) {
+      const m = maps[0]!;
+      const parentField = num(m.ac_parent_field_id);
+      const from = parentField !== undefined && parentField <= 0 ? parentField : sym.field.get(parentField ?? -1);
+      const flowMap = sym.flow.get(num(m.flow_map_id) ?? -1);
+      if (from === undefined || !flowMap) {
+        notes.push(`${where}: autocompletar a partir de campo de fora do conjunto; regra não copiada.`);
+      } else {
+        out.autocomplete = { type: num(m.ac_type) ?? 0, from, flow: flowMap };
+        const child = num(m.ac_child_field_id);
+        if (child && sym.field.get(child)) out.autocomplete.child = sym.field.get(child)!;
+      }
+      if (maps.length > 1) notes.push(`${where}: ${maps.length} regras de autocompletar do mesmo pai; copiada só a primeira.`);
     }
     const rules = arr(field.conditionals)
       .filter((c) => c.type === "field" && c.deleted !== "S")
@@ -352,7 +393,7 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
     if (options.includePanels !== false) {
       const panels = arr(await client.get("/panel/by-flow", { query: { flow_id: String(num(raw.id_flow)) } }).catch(() => []));
       const pk = keyAllocator();
-      for (const panel of panels) flow.panels.push(convertPanel(panel, pk(String(panel.name ?? "painel")), sym, `fluxo ${key}`, convertConditions));
+      for (const panel of panels.filter((x) => arr(x.elements).length > 0)) flow.panels.push(convertPanel(panel, pk(String(panel.name ?? "painel")), sym, `fluxo ${key}`, convertConditions));
     }
     outFlows.push(flow);
   }

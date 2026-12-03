@@ -313,6 +313,11 @@ export function validateBlueprint(input: unknown): { blueprint: Blueprint; error
       if (["COMBO_BOX_REGISTER_FIELD", "COMBO_BOX_FLOW_FIELD"].includes(f.type) && !f.link) {
         errors.push(`${where}.${f.key}: ${f.type} sem link`);
       }
+      // O Cange recusa campo de ligação que aponta para o próprio fluxo ("referência circular").
+      const own = where.match(/^fluxo ([a-z0-9_]+)\./)?.[1];
+      if (own && f.link?.target === `fl:${own}`) {
+        errors.push(`${where}.${f.key}: ligação com o próprio fluxo (o Cange recusa referência circular); crie um fluxo-filho`);
+      }
     }
   };
   for (const r of bp.registers) checkFields(`cadastro ${r.key}`, r.fields);
@@ -375,7 +380,11 @@ function semanticChecks(bp: Blueprint): string[] {
     for (const st of fl.steps) for (const f of st.fields) fieldByRef.set(`f:${fl.key}.${st.key}.${f.key}`, f);
   }
 
-  const checkCondition = (where: string, c: BlueprintCondition) => {
+  const checkCondition = (where: string, c: BlueprintCondition, mode: "rule" | "panel" = "rule") => {
+    if (mode === "rule" && typeof c.field === "number" && c.field < -4) {
+      errors.push(`${where}: campo padrão ${c.field} só existe em filtro de painel; em regra e automação use -1 a -4`);
+      return;
+    }
     const source = typeof c.field === "number" ? SPECIAL_FIELDS[c.field] : fieldByRef.get(c.field);
     if (!source) {
       if (typeof c.field === "number") errors.push(`${where}: campo padrão ${c.field} desconhecido (use -1, -2, -3, -4, -5, -6, -9 ou -10)`);
@@ -460,7 +469,7 @@ function semanticChecks(bp: Blueprint): string[] {
       for (const k of Object.keys(e.props)) if (!PANEL_PROPS.includes(k)) errors.push(`${w}: prop "${k}" não existe (aceitas: ${PANEL_PROPS.join(", ")})`);
       const calc = e.props.calc_function;
       if (calc !== undefined && !["sum", "avg"].includes(String(calc))) errors.push(`${w}: calc_function "${String(calc)}" (use "sum" ou "avg")`);
-      (e.filter ?? []).forEach((c, j) => checkCondition(`${w} filtro ${j + 1}`, c));
+      (e.filter ?? []).forEach((c, j) => checkCondition(`${w} filtro ${j + 1}`, c, "panel"));
     }
   }
   return errors;
