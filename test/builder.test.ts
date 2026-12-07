@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { validateBlueprint } from "../src/builder/blueprint.js";
+import { pacedClient } from "../src/builder/engine.js";
 import { collectRefs, keyAllocator, resolveTokens, slugify, token } from "../src/builder/refs.js";
 import { assertWritable, INTERNAL_COMPANY_ID, type BuilderSession } from "../src/builder/session.js";
 
@@ -13,13 +14,13 @@ const minimal = () => ({
       key: "pedidos",
       name: "Pedidos",
       init_fields: [
-        { key: "cliente", type: "COMBO_BOX_REGISTER_FIELD", title: "Cliente", link: { target: "r:clientes" } },
+        { key: "cliente", type: "COMBO_BOX_REGISTER_FIELD", title: "Cliente", link: { target: "r:clientes", variation: "1" } },
         { key: "qtd", type: "NUMBER_FIELD", title: "Quantidade" },
         { key: "total", type: "FORMULA_FIELD", title: "Total", formula: `{${token("f:pedidos.init.qtd", "name")}} * 2` }
       ],
       steps: [
-        { key: "novo", name: "Novo" },
-        { key: "feito", name: "Feito", end: true }
+        { key: "novo", name: "Novo", icon: "FaInbox", color: "#4680b8" },
+        { key: "feito", name: "Feito", end: true, icon: "FaCheck", color: "#2e7d32" }
       ],
       transitions: [["novo", "feito"]],
       automations: [
@@ -74,7 +75,7 @@ describe("blueprint", () => {
 
   it("recusa chave repetida e chave reservada", () => {
     const bp = minimal() as any;
-    bp.flows[0].steps.push({ key: "novo", name: "De novo" }, { key: "init", name: "Init" });
+    bp.flows[0].steps.push({ key: "novo", name: "De novo", icon: "FaInbox", color: "#000000" }, { key: "init", name: "Init", icon: "FaInbox", color: "#000000" });
     const { errors } = validateBlueprint(bp);
     expect(errors.join("\n")).toMatch(/repetida "novo"/);
     expect(errors.join("\n")).toMatch(/"init" é reservado/);
@@ -161,7 +162,98 @@ describe("ícone", () => {
 describe("referência circular", () => {
   it("recusa campo de ligação para o próprio fluxo", () => {
     const bp = minimal() as any;
-    bp.flows[0].steps[1].fields = [{ key: "pai", type: "COMBO_BOX_FLOW_FIELD", title: "Pai", link: { target: "fl:pedidos" } }];
+    bp.flows[0].steps[1].fields = [{ key: "pai", type: "COMBO_BOX_FLOW_FIELD", title: "Pai", link: { target: "fl:pedidos", variation: "1" } }];
     expect(validateBlueprint(bp).errors.join("\n")).toMatch(/referência circular/);
+  });
+});
+
+
+describe("padrões da Bia (Matheus, 07/12/2026)", () => {
+  it("exige ícone e cor em toda etapa", () => {
+    const bp = minimal() as any;
+    delete bp.flows[0].steps[0].icon;
+    delete bp.flows[0].steps[1].color;
+    const errors = validateBlueprint(bp).errors.join("\n");
+    expect(errors).toMatch(/etapa novo: defina ícone e cor/);
+    expect(errors).toMatch(/etapa feito: defina ícone e cor/);
+  });
+  it("recusa Texto Longo e pede Texto Formatado", () => {
+    const bp = minimal() as any;
+    bp.flows[0].init_fields.push({ key: "obs", type: "TEXT_LONG_FIELD", title: "Observação" });
+    expect(validateBlueprint(bp).errors.join("\n")).toMatch(/INPUT_RICH_TEXT_FIELD/);
+  });
+  it("exige busca / criar / busca ou cria no campo de ligação", () => {
+    const bp = minimal() as any;
+    delete bp.flows[0].init_fields[0].link.variation;
+    expect(validateBlueprint(bp).errors.join("\n")).toMatch(/link.variation/);
+  });
+});
+
+describe("achados da demo de Compras (Bia, 07/12/2026)", () => {
+  it("aceita a chave action_fill_field_value_type nas ações 46 e 53", () => {
+    const bp = minimal() as any;
+    bp.flows[0].automations = [{ key: "a", name: "A", trigger_id: 3, actions: [{ action_id: 46, config: { action_fill_field_id: ["1"], action_fill_field_value: "x", action_fill_field_value_type: "fixed" } }] }];
+    expect(validateBlueprint(bp).errors).toEqual([]);
+  });
+  it("recusa título de elemento de painel acima de 45 caracteres", () => {
+    const bp = minimal() as any;
+    bp.flows[0].panels = [{ key: "p", name: "P", elements: [{ title: "x".repeat(46), type: "BAR_CHART", layout: { x: 0, y: 0, w: 6, h: 2 }, props: {} }] }];
+    expect(validateBlueprint(bp).errors.join("\n")).toMatch(/até 45/);
+  });
+  it("confere as refs do filtro da ação 47", () => {
+    const bp = minimal() as any;
+    bp.flows[0].automations = [{ key: "a", name: "A", trigger_id: 1, trigger_config: { trigger_flow_step_id: ["@ref(st:pedidos.novo#id)"] }, actions: [
+      { action_id: 47, config: { action_flow_target_id: ["@ref(fl:pedidos#id)"], action_filter_schema: { $conditions: [{ field: "f:pedidos.init.nao_existe", comparator: "Igual a", value: "1" }] } } }
+    ] }];
+    expect(validateBlueprint(bp).errors.join("\n")).toMatch(/nao_existe/);
+  });
+});
+
+
+describe("ritmo e nova tentativa (API instável na demo de Compras)", () => {
+  const flaky = (failures: number) => {
+    let calls = 0;
+    const client = {
+      post: async () => {
+        calls++;
+        if (calls <= failures) throw Object.assign(new Error("500"), { status: 500 });
+        return { ok: true };
+      }
+    } as any;
+    return { client, calls: () => calls };
+  };
+  it("repete gravação idempotente quando a API devolve 5xx", async () => {
+    const f = flaky(2);
+    const c = pacedClient(f.client, { gapMs: 0, backoffMs: [0, 0, 0] });
+    await expect(c.post("/flow/v2/build/flows/1/step-relationships", {})).resolves.toEqual({ ok: true });
+    expect(f.calls()).toBe(3);
+  });
+  it("não repete criação (poderia duplicar)", async () => {
+    const f = flaky(1);
+    const c = pacedClient(f.client, { gapMs: 0, backoffMs: [0] });
+    await expect(c.post("/flow/v2/build/flows/1/steps", {})).rejects.toThrow("500");
+    expect(f.calls()).toBe(1);
+  });
+});
+
+describe("condição dinâmica do filtro (valor do cartão-pai)", () => {
+  const withFilter = (cond: Record<string, unknown>) => {
+    const bp = minimal() as any;
+    bp.flows[0].init_fields.push({ key: "cod", type: "TEXT_SHORT_FIELD", title: "Código" });
+    bp.flows[0].automations = [{ key: "a", name: "A", trigger_id: 1, trigger_config: { trigger_flow_step_id: ["@ref(st:pedidos.novo#id)"] }, actions: [
+      { action_id: 47, config: { action_flow_target_id: ["@ref(fl:pedidos#id)"], action_filter_schema: { $conditions: [cond] } } }
+    ] }];
+    return validateBlueprint(bp).errors.join("\n");
+  };
+  it("aceita from_parent no filtro da ação 47", () => {
+    expect(withFilter({ field: "f:pedidos.init.cod", comparator: "Igual a", from_parent: "f:pedidos.init.qtd" })).toBe("");
+  });
+  it("acusa from_parent que não existe", () => {
+    expect(withFilter({ field: "f:pedidos.init.cod", comparator: "Igual a", from_parent: "f:pedidos.init.zzz" })).toMatch(/from_parent/);
+  });
+  it("recusa from_parent em regra de campo", () => {
+    const bp = minimal() as any;
+    bp.flows[0].init_fields[1].rules = [{ action: "1", conditions: [{ field: "f:pedidos.init.qtd", comparator: "Igual a", from_parent: "f:pedidos.init.qtd" }] }];
+    expect(validateBlueprint(bp).errors.join("\n")).toMatch(/cartão-pai só existe em filtro/);
   });
 });

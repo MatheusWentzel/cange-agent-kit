@@ -5,6 +5,14 @@ import { CONDITION_SOURCE_TYPES } from "../utils/conditionalBuilder.js";
 import { ACTIONS, TRIGGERS } from "./catalog.js";
 import { VALID_FA_ICONS } from "./icons.js";
 
+/** Chaves de config reais em produção que o catálogo público não lista (achadas pela Bia, 07/12/2026). */
+const ACTION_CONFIG_EXTRA: Record<number, string[]> = {
+  46: ["action_fill_field_value_type"],
+  53: ["action_fill_field_value_type"]
+};
+/** Limite do título de elemento de painel na tela (maxLength 45); acima disso a API devolve 500. */
+export const PANEL_ELEMENT_TITLE_MAX = 45;
+
 /**
  * Blueprint v1: a estrutura de um ambiente (ou de parte dele), sem nenhum id de ambiente.
  * Tudo que aponta para outro recurso usa ref (ver refs.ts). É o contrato entre:
@@ -31,7 +39,9 @@ export const conditionSchema = z
     values: z
       .array(z.union([z.string(), z.number(), z.object({ code: z.union([z.string(), z.number()]) }).strict()]))
       .min(1)
-      .optional()
+      .optional(),
+    /** Valor dinâmico: compara com este campo do cartão-pai (filtro da ação 47: "Fornecedor = o do pedido"). */
+    from_parent: z.string().regex(/^(f|rf):/).optional()
   })
   .strict();
 
@@ -399,7 +409,12 @@ function semanticChecks(bp: Blueprint): string[] {
       errors.push(`${where}: comparador "${c.comparator}" não vale para ${source.type}. Use: ${rule.comparators.join(", ")}`);
     }
     const blank = c.comparator === "Está em branco" || c.comparator === "Não está em branco";
-    if (!blank && c.value === undefined && !c.values?.length) errors.push(`${where}: condição sem valor (use "value" ou "values")`);
+    if (c.from_parent) {
+      if (mode !== "panel") errors.push(`${where}: valor vindo do cartão-pai só existe em filtro (ação 47)`);
+      else if (!fieldByRef.has(c.from_parent)) errors.push(`${where}: from_parent "${c.from_parent}" não existe no blueprint`);
+      return;
+    }
+    if (!blank && c.value === undefined && !c.values?.length) errors.push(`${where}: condição sem valor (use "value", "values" ou "from_parent")`);
     if (rule.component === "OPTION_FILTER" && typeof c.field === "string") {
       const options = (source as BlueprintField).options;
       if (options?.length) {
@@ -422,6 +437,27 @@ function semanticChecks(bp: Blueprint): string[] {
       if (!allowed.includes(k)) errors.push(`${where}: chave "${k}" não existe (aceitas: ${allowed.join(", ") || "nenhuma"})`);
     }
   };
+
+  // Padrões da Bia (Matheus, 07/12/2026): etapa com ícone E cor planejados; Texto Formatado no lugar de
+  // Texto Longo; campo de ligação sempre com busca / criar novo / busca ou cria definido.
+  for (const fl of bp.flows) {
+    for (const st of fl.steps) {
+      if (!st.icon || !st.color) errors.push(`fluxo ${fl.key} etapa ${st.key}: defina ícone e cor da etapa (padrão: escolher com atenção, combinando com o significado da etapa)`);
+    }
+  }
+  const everyField: Array<[string, BlueprintField]> = [
+    ...bp.registers.flatMap((r) => r.fields.map((f) => [`cadastro ${r.key}.${f.key}`, f] as [string, BlueprintField])),
+    ...bp.flows.flatMap((fl) => [
+      ...fl.init_fields.map((f) => [`fluxo ${fl.key}.init.${f.key}`, f] as [string, BlueprintField]),
+      ...fl.steps.flatMap((st) => st.fields.map((f) => [`fluxo ${fl.key}.${st.key}.${f.key}`, f] as [string, BlueprintField]))
+    ])
+  ];
+  for (const [where, f] of everyField) {
+    if (f.type === "TEXT_LONG_FIELD") errors.push(`${where}: use INPUT_RICH_TEXT_FIELD (Texto Formatado) no lugar de TEXT_LONG_FIELD`);
+    if (f.link && !f.link.variation) {
+      errors.push(`${where}: defina link.variation do campo de ligação ("1" buscar existente, "2" criar novo, "3" buscar ou criar)`);
+    }
+  }
 
   const checkIcon = (where: string, icon: string | undefined) => {
     if (icon !== undefined && !VALID_FA_ICONS.has(icon)) {
@@ -458,14 +494,25 @@ function semanticChecks(bp: Blueprint): string[] {
         if (!action) {
           if (strict) errors.push(`${w} ação ${i + 1}: action_id ${x.action_id} não existe (ver catálogo)`);
         } else if (strict) {
-          checkConfig(`${w} ação ${i + 1} (${action.name})`, x.config, action.config);
+          checkConfig(`${w} ação ${i + 1} (${action.name})`, x.config, [...action.config, ...(ACTION_CONFIG_EXTRA[x.action_id] ?? [])]);
         }
         (x.conditions ?? []).forEach((c, j) => checkCondition(`${w} ação ${i + 1} condição ${j + 1}`, c));
+        const embedded = (x.config as Record<string, unknown>).action_filter_schema;
+        if (embedded && typeof embedded === "object" && Array.isArray((embedded as { $conditions?: unknown }).$conditions)) {
+          ((embedded as { $conditions: BlueprintCondition[] }).$conditions).forEach((c, j) => {
+            if (typeof c.field === "string" && !fieldByRef.has(c.field)) {
+              errors.push(`${w} ação ${i + 1} filtro ${j + 1}: ref "${c.field}" não existe no blueprint`);
+              return;
+            }
+            checkCondition(`${w} ação ${i + 1} filtro ${j + 1}`, c, "panel");
+          });
+        }
       });
     }
     for (const p of fl.panels) for (const e of p.elements) {
       const w = where(`painel ${p.key} "${e.title}"`);
       if (!PANEL_ELEMENT_TYPES.includes(e.type)) errors.push(`${w}: tipo "${e.type}" desconhecido (use ${PANEL_ELEMENT_TYPES.join(", ")})`);
+      if (e.title.length > PANEL_ELEMENT_TITLE_MAX) errors.push(`${w}: título com ${e.title.length} caracteres; a tela aceita até ${PANEL_ELEMENT_TITLE_MAX}`);
       for (const k of Object.keys(e.props)) if (!PANEL_PROPS.includes(k)) errors.push(`${w}: prop "${k}" não existe (aceitas: ${PANEL_PROPS.join(", ")})`);
       const calc = e.props.calc_function;
       if (calc !== undefined && !["sum", "avg"].includes(String(calc))) errors.push(`${w}: calc_function "${String(calc)}" (use "sum" ou "avg")`);

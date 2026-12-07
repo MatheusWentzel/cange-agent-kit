@@ -195,7 +195,10 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
 
   // ---------- conversão ----------
   const convertField = (field: Rec, where: string): BlueprintField | undefined => {
-    const type = String(field.type);
+    const rawType = String(field.type);
+    // Padrão da Bia: Texto Formatado no lugar de Texto Longo (Matheus, 07/12/2026).
+    const type = rawType === "TEXT_LONG_FIELD" ? "INPUT_RICH_TEXT_FIELD" : rawType;
+    if (rawType === "TEXT_LONG_FIELD") notes.push(`${where}: Texto Longo virou Texto Formatado (padrão).`);
     const out: BlueprintField = {
       key: String(field.__key),
       type,
@@ -276,6 +279,19 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
     const items = parseConditionItems(rawItems) ?? [];
     const out: BlueprintCondition[] = [];
     for (const [i, item] of items.entries()) {
+      const rawItem = (isRec(item) ? item : {}) as Rec;
+      if (rawItem.value_source === "parent_field") {
+        // Condição dinâmica: o valor vem de um campo do cartão-pai. Sem ela o filtro pega tudo.
+        const own = num((rawItem.selectedField as Rec)?.id_field);
+        const parent = sym.field.get(num(rawItem.parent_field_id) ?? -1);
+        const ownRef = own !== undefined && own <= 0 ? own : sym.field.get(own ?? -1);
+        if (ownRef === undefined || !parent) {
+          notes.push(`${where}: condição dinâmica (valor do cartão-pai) usa campo de fora do conjunto; regra não copiada.`);
+          return undefined;
+        }
+        out.push({ field: ownRef, comparator: String(rawItem.selectedComparator ?? "Igual a"), from_parent: parent } as BlueprintCondition);
+        continue;
+      }
       const input = conditionInputFromItem(item, i);
       const blank = input.comparator === "Está em branco" || input.comparator === "Não está em branco";
       // Condição sem valor a tela ignora (validExec = false): não vale copiar.
@@ -530,6 +546,12 @@ function convertAutomation(
     .filter((x) => x.deleted !== "S")
     .sort((x, y) => (num(x.index) ?? 0) - (num(y.index) ?? 0))
     .map((x) => {
+      const rawConfig = parse(x.action_config_fields);
+      if (typeof rawConfig.action_filter_schema === "string" && rawConfig.action_filter_schema.trim().startsWith("[")) {
+        const filter = convertConditions(rawConfig.action_filter_schema, `${where} automação "${String(a.name)}" (filtro)`);
+        if (!filter) unresolved.push("condição: o filtro da ação usa campo de fora do conjunto");
+        rawConfig.action_filter_schema = { $conditions: filter ?? [] } as unknown as string;
+      }
       const condRaw = parseList(x.action_config_conditions).find((c) => c.name === "condition")?.value;
       let conditions: BlueprintCondition[] | undefined;
       if (condRaw !== undefined) {
@@ -539,7 +561,7 @@ function convertAutomation(
       }
       return {
         action_id: num(x.action_id)!,
-        config: convertValue("action", parse(x.action_config_fields)) as Rec,
+        config: convertValue("action", rawConfig) as Rec,
         ...(num(x.indexCondition) !== undefined ? { index_condition: num(x.indexCondition)! } : {}),
         ...(conditions ? { conditions } : {}),
         ...(txt(x.descriptionCondition) ? { condition_label: String(x.descriptionCondition) } : {}),

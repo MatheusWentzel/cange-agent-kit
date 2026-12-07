@@ -40,6 +40,57 @@ const BUILD_TYPES = new Set<string>(FIELD_TYPES_FOR_API);
 // Manifesto
 // ---------------------------------------------------------------------------
 
+/** Gravações que podem ser repetidas sem duplicar (upsert por par/campo). */
+const IDEMPOTENT_WRITE = [/\/step-relationships$/, /^\/field\/card-config$/, /^\/form\/auto-complete-rule$/, /\/fields\/\d+$/];
+
+/**
+ * A rota antiga `POST /field` (única que cria campo de ligação) IGNORA `variation`: o campo nascia sem
+ * buscar/criar definido. A Build API (PATCH do campo) grava. Achado de 07/12/2026.
+ */
+async function setLinkVariation(
+  client: BuilderSession["kit"]["client"],
+  owner: { kind: "flow" | "register"; id: number },
+  idField: number,
+  variation: string
+): Promise<void> {
+  const path =
+    owner.kind === "flow"
+      ? `/flow/v2/build/flows/${owner.id}/fields/${idField}`
+      : `/register/v2/build/registers/${owner.id}/fields/${idField}`;
+  await client.patch(path, { body: { variation } });
+}
+const WRITE_GAP_MS = Number(process.env.CANGE_BUILDER_WRITE_GAP_MS ?? 150);
+
+/** Espaça as gravações e repete as idempotentes quando a API oscila (5xx ou rede). Criação não é repetida. */
+export function pacedClient(
+  client: BuilderSession["kit"]["client"],
+  timing: { gapMs?: number; backoffMs?: number[] } = {}
+): BuilderSession["kit"]["client"] {
+  const gap = timing.gapMs ?? WRITE_GAP_MS;
+  const backoff = timing.backoffMs ?? [1500, 4000, 8000];
+  let last = 0;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const write =
+    (method: "post" | "put" | "patch" | "delete") =>
+    async <T>(path: string, options?: Parameters<typeof client.post>[1]): Promise<T> => {
+      const retries = IDEMPOTENT_WRITE.some((re) => re.test(path)) ? 3 : 0;
+      for (let attempt = 0; ; attempt++) {
+        const wait = last + gap - Date.now();
+        if (wait > 0) await sleep(wait);
+        last = Date.now();
+        try {
+          return await (client[method] as (p: string, o?: unknown) => Promise<T>)(path, options);
+        } catch (error) {
+          const status = (error as { status?: number }).status;
+          const transient = status === undefined || status >= 500;
+          if (!transient || attempt >= retries) throw error;
+          await sleep(backoff[attempt] ?? backoff[backoff.length - 1] ?? 0);
+        }
+      }
+    };
+  return { ...client, post: write("post"), put: write("put"), patch: write("patch"), delete: write("delete") } as typeof client;
+}
+
 export interface ManifestItem {
   id: number;
   name?: string;
@@ -90,6 +141,7 @@ export type Op =
       name: string;
       legacy: boolean;
     }
+  | { id: string; kind: "field.update"; ref: string; label: string; changes: { variation?: string; max_length?: number } }
   | { id: string; kind: "edges.set"; label: string; flow: string; pairs: Array<[string, string, "0" | "1"]> }
   | { id: string; kind: "rule.field"; label: string; field: string; flow: string; rule: number }
   | { id: string; kind: "rule.step"; label: string; flow: string; rule: number }
@@ -259,6 +311,46 @@ export async function plan(
     }
   }
 
+  // ---------- ajuste de campo de ligação já criado (só os do manifesto, nunca adotados) ----------
+  // Única alteração que o builder faz em recurso existente: variation (buscar/criar) e múltiplo.
+  const liveFields = new Map<number, Rec>();
+  const collectLive = (fields: unknown) => {
+    for (const f of (Array.isArray(fields) ? fields : []) as Rec[]) liveFields.set(num(f.id_field)!, f);
+  };
+  for (const fl of bp.flows) {
+    const id = has(flowRef(fl.key)) && !manifest.items[flowRef(fl.key)]!.adopted ? manifest.items[flowRef(fl.key)]!.id : undefined;
+    if (!id || !flowIds.has(id)) continue;
+    const live = await readFlow(id);
+    collectLive((live.form_init as Rec)?.fields);
+    for (const st of (live.flow_steps as Rec[]) ?? []) collectLive((st.form as Rec)?.fields);
+  }
+  for (const r of bp.registers) {
+    const id = has(registerRef(r.key)) && !manifest.items[registerRef(r.key)]!.adopted ? manifest.items[registerRef(r.key)]!.id : undefined;
+    if (!id || !registerIds.has(id)) continue;
+    const live = await client.get<Rec>("/register", { query: { id_register: String(id) } }).catch(() => undefined);
+    collectLive((live?.form as Rec)?.fields);
+  }
+  const linkFields: Array<[string, BlueprintField]> = [
+    ...bp.registers.flatMap((r) => r.fields.map((f) => [registerFieldRef(r.key, f.key), f] as [string, BlueprintField])),
+    ...bp.flows.flatMap((fl) => [
+      ...fl.init_fields.map((f) => [fieldRef(fl.key, "init", f.key), f] as [string, BlueprintField]),
+      ...fl.steps.flatMap((st) => st.fields.map((f) => [fieldRef(fl.key, st.key, f.key), f] as [string, BlueprintField]))
+    ])
+  ];
+  for (const [ref, f] of linkFields) {
+    if (!f.link || !has(ref)) continue;
+    const live = liveFields.get(manifest.items[ref]!.id);
+    if (!live) continue;
+    const changes: { variation?: string; max_length?: number } = {};
+    if (f.link.variation && String(live.variation ?? "") !== f.link.variation) changes.variation = f.link.variation;
+    const wantMax = f.link.multiple ? 2 : 1;
+    if (num(live.max_length) !== wantMax) changes.max_length = wantMax;
+    if (Object.keys(changes).length) {
+      const what = [changes.variation ? `busca/criação ${String(live.variation ?? "vazio")} → ${changes.variation}` : "", changes.max_length ? `múltiplo → ${changes.max_length === 2 ? "sim" : "não"}` : ""].filter(Boolean).join(", ");
+      ops.push({ id: `field.update:${ref}`, kind: "field.update", ref, changes, label: `ajustar "${f.title}" (${what})` });
+    }
+  }
+
   // ---------- transições ----------
   for (const fl of bp.flows) {
     if (!fl.transitions) continue;
@@ -393,6 +485,7 @@ export async function apply(
   manifest.company_id = session.companyId;
   manifest.blueprint = bp.name;
 
+  session = { ...session, kit: { ...session.kit, client: pacedClient(session.kit.client) } };
   const client = session.kit.client;
   const ctx: Ctx = { bp, manifest, plannedNames: planFile.planned_names ?? {} };
   const save = () => fs.writeFileSync(planFile.manifest_path, JSON.stringify(manifest, null, 1) + "\n");
@@ -480,6 +573,20 @@ export async function apply(
           const created = await createField(session, ctx, op, f, resolver);
           manifest.items[op.ref] = { id: created.id, name: created.name, owner: op.owner, ...(created.formId ? { form_id: created.formId } : {}) };
           record(op.id, op.ref, created.id);
+          break;
+        }
+        case "field.update": {
+          const item = manifest.items[op.ref]!;
+          if (!item.form_id) fail(`campo ${op.ref}: form_id desconhecido no manifesto`);
+          if (op.changes.max_length !== undefined) {
+            await client.post("/field", { body: { id_field: item.id, form_id: item.form_id, company_id: session.companyId, max_length: op.changes.max_length } });
+          }
+          if (op.changes.variation !== undefined) {
+            const ownerRef = item.owner ?? `fl:${op.ref.slice(2).split(".")[0]}`;
+            const owner = { kind: ownerRef.startsWith("r:") ? ("register" as const) : ("flow" as const), id: manifest.items[ownerRef]!.id };
+            await setLinkVariation(client, owner, item.id, op.changes.variation);
+          }
+          record(op.id, op.ref, item.id);
           break;
         }
         case "edges.set": {
@@ -669,10 +776,13 @@ async function createField(
     body.max_length = f.link.multiple ? 2 : 1;
     if (f.link.target.startsWith("fl:")) body.flow_id = target;
     else body.register_id = target;
-    if (f.link.variation) body.variation = f.link.variation;
   }
   const got = pick(unwrap(await client.post("/field", { body })));
   if (!got.id) throw new Error(`campo ${op.ref} (rota legada) criado sem id_field`);
+  const variation = f.link?.variation ?? f.variation;
+  if (variation) {
+    await setLinkVariation(client, { kind: isRegister ? "register" : "flow", id: ownerItem.id }, got.id, variation);
+  }
   if (required) {
     // a rota legada devolve 500 com `validations` na criação: obrigatoriedade vai num segundo POST.
     await client.post("/field", { body: { id_field: got.id, form_id: formId, company_id: session.companyId, validations: [{ type: "required", params: reqMsg }] } });
@@ -711,7 +821,9 @@ async function conditionItems(
   const items = [];
   for (const [i, c] of conditions.entries()) {
     const resolved = resolveTokens(c, resolver);
-    const input = { ...resolved, field: typeof c.field === "number" ? c.field : resolver.id(c.field) ?? fail(`condição: ${c.field} sem id`) };
+    const { from_parent: fromParent, ...plain } = resolved;
+    const input = { ...plain, field: typeof c.field === "number" ? c.field : resolver.id(c.field) ?? fail(`condição: ${c.field} sem id`) };
+    if (fromParent && mode !== "panel") fail(`condição com valor do cartão-pai só existe em filtro (ação 47)`);
     // Painel: o filtro tem semântica própria (data relativa, campos padrão extras), então o item é
     // montado direto no formato que o painel grava, sem as checagens de regra de campo.
     const special =
@@ -721,6 +833,22 @@ async function conditionItems(
           ? (panelOnlyField(input.field, structure) ?? standardFields(structure).find((f) => Number(f.id_field) === input.field))
           : structure.fields.find((f) => Number(f.id_field) === Number(input.field));
     if (mode === "panel" && !special) throw new Error(`filtro de painel: campo ${String(input.field)} não está no fluxo ${idFlow}`);
+    if (special && fromParent) {
+      items.push({
+        index: i,
+        value: "",
+        fields: [],
+        comparators: [],
+        selectedField: { ...special, conditionals: [] },
+        selectedComparator: input.comparator,
+        options: [],
+        valueOptions: [],
+        nameComponent: CONDITION_SOURCE_TYPES[String(special.type)]?.component ?? "OPTION_FILTER",
+        value_source: "parent_field",
+        parent_field_id: resolver.id(fromParent) ?? fail(`condição: ${fromParent} sem id`)
+      });
+      continue;
+    }
     if (special) {
       // Mesmo formato dos filtros de painel gravados pela tela.
       const codes = (input.values ?? []).map((v) => String(typeof v === "object" && v !== null && "code" in v ? (v as { code: unknown }).code : v));
@@ -761,11 +889,18 @@ async function createAutomation(
   ];
   const actions = [];
   for (const [i, x] of a.actions.entries()) {
+    const config = resolveTokens(x.config, resolver) as Rec;
+    const embedded = config.action_filter_schema as { $conditions?: BlueprintCondition[] } | undefined;
+    if (embedded && typeof embedded === "object" && Array.isArray(embedded.$conditions)) {
+      const target = Number([config.action_flow_target_id].flat()[0]);
+      if (!Number.isInteger(target) || target <= 0) fail(`automação ${a.key}: filtro sem fluxo-alvo (action_flow_target_id)`);
+      config.action_filter_schema = JSON.stringify(await conditionItems(session, target, embedded.$conditions, resolver, structures, "panel"));
+    }
     actions.push({
       hash: hash(),
       index: i + 1,
       action_id: x.action_id,
-      action_config_fields: resolveTokens(x.config, resolver),
+      action_config_fields: config,
       ...(x.conditions ? { action_config_conditions: await conditionsOf(x.conditions) } : {}),
       ...(x.condition_label ? { descriptionCondition: x.condition_label } : {}),
       is_contingency: x.contingency ? "S" : "N",
