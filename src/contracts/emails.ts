@@ -64,14 +64,19 @@ function str(value: unknown): string | null {
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
+function codePoint(n: number, original: string): string {
+  return Number.isInteger(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : original;
+}
+
 /** HTML do e-mail em texto: sem style/script, quebras viram linha, entidades resolvidas. Pura. */
 export function emailHtmlToText(html: string): string {
   return String(html ?? "")
     .replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, " ")
     .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, "\n")
     .replace(/<[^>]*>/g, " ")
-    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCodePoint(Number.parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(Number(n)))
+    // Código fora do Unicode faria o fromCodePoint lançar: fica o texto como veio (revisão do Alex, N6).
+    .replace(/&#x([0-9a-f]+);/gi, (m, h) => codePoint(Number.parseInt(h, 16), m))
+    .replace(/&#(\d+);/g, (m, n) => codePoint(Number(n), m))
     .replace(/&([a-zA-Z]+);/g, (m, name) => ENTITIES[name] ?? m)
     .replace(/[ \t]+/g, " ")
     .replace(/ *\n */g, "\n")

@@ -61,6 +61,7 @@ describe("e-mails do cartão: leitura pura", () => {
     });
     expect(cardEmailText(row)).toBe("Olá, segue.");
     expect(cardEmailText({ body: "<style>a{}</style><p>Linha 1</p><p>Linha &amp; 2 &#x263A;</p>" })).toBe("Linha 1\nLinha & 2 ☺");
+    expect(cardEmailText({ body: "<p>a &#99999999; b &#xFFFFFFF;</p>" })).toBe("a &#99999999; b &#xFFFFFFF;");
   });
 });
 
