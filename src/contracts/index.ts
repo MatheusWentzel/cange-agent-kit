@@ -5,6 +5,7 @@ import { createAgentHeadContracts } from "./agentHead.js";
 import { createArtifactsContracts } from "./artifacts.js";
 import { createAttachmentsContracts } from "./attachments.js";
 import { createCardsContracts } from "./cards.js";
+import { createChecklistsContracts } from "./checklists.js";
 import { createCommentsContracts } from "./comments.js";
 import { createConditionalsContracts } from "./conditionals.js";
 import { createDiscoveryContracts } from "./discovery.js";
@@ -29,6 +30,7 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
   const flows = createFlowsContracts(params.client);
   const fields = createFieldsContracts(params.client);
   const cards = createCardsContracts(params.client);
+  const checklists = createChecklistsContracts(params.client);
   const comments = createCommentsContracts(params.client);
   const notifications = createNotificationsContracts(params.client);
   const attachments = createAttachmentsContracts(params.client);
@@ -138,6 +140,11 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
     createCard: cards.createCard,
     updateCard: cards.updateCard,
     updateCardValues: cards.updateCardValues,
+    // Card 1597270: rascunho da etapa atual (o autosave da tela) e checklist do cartão.
+    saveStepDraft: cards.saveStepDraft,
+    createChecklist: checklists.createChecklist,
+    addChecklistItem: checklists.addChecklistItem,
+    updateChecklistItem: checklists.updateChecklistItem,
     moveCardStep: cards.moveCardStep,
     moveCardStepWithValues: cards.moveCardStepWithValues,
     addCardLabel: cards.addCardLabel,

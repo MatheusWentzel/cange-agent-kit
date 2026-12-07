@@ -113,6 +113,17 @@ O caminho padrão de toda escrita é UM comando, sem arquivo de rascunho. O `--p
 - Criar: `cange card create --flow-id <id> --set "Título=Pedido ACME" --set "Valor=R$ 2.500,00"`
 - Gravar campos sem mover: `cange card update-values --card-id <id> --set "Data da ligação=06/10/2026"`
   (o fluxo vem do link do cartão ou do ambiente do run; sem o fluxo, o kit descobre pelo número do cartão).
+  Desde 07/12/2026 (card 1597270), campo do formulário da **etapa atual** vai para o **rascunho da etapa**
+  (`POST /form/pre-new-answer`, origin `/Flow/Card-Pre`, só as chaves do comando), como o autosave da tela: a pessoa
+  vê preenchido, o histórico não muda, e o `card move` leva rascunho + `--set` numa resposta só. Formulário inicial e
+  etapas já percorridas seguem no `PUT /form/answer`. O kit relê o rascunho depois de gravar: chave que o back
+  descartou pelo perfil vira `notApplied` (exit 5); `{ignored:true}` do back vira erro `STEP_CHANGED`. O `--payload`
+  segue a mesma regra pelo `idForm`.
+- Checklist do cartão (aba Checklists, desde 07/12/2026): `cange card checklist add --card-id <id> --name "Pendências da IA"
+  --item "<texto>" [--item ...]` (idempotente: mesmo nome reaproveita, item igual é pulado) e
+  `cange card checklist check --card-id <id> --item "<id, descrição ou trecho>" [--checklist "<nome>"] [--uncheck]`.
+  `card read` traz `checklists: [{id, name, pending, items: [{id, description, checked, checkedBy}]}]`. Não é o campo
+  `CHECK_LIST_FIELD` de formulário; excluir não é exposto.
 - Mover: `cange card move --card-id <id> --to "<etapa por nome ou id>" [--set "Campo=valor"]`
   (origem = etapa atual do cartão, lida pelo kit; `card move-step-with-values` sem `--payload` faz o mesmo).
   Mover exige os obrigatórios da etapa atual: mande-os no mesmo comando com `--set`; se não estiverem no pedido,

@@ -18,6 +18,9 @@ import { createCommandAction, withExitCode } from "../context.js";
 import { envCardId, envFlowId } from "../env-defaults.js";
 import { FLOW_FROM_CARD_HINT } from "../resource-ref.js";
 import { exitCodeForBatch } from "../exit-codes.js";
+import { checkedByIds, checklistViews, readCardChecklists } from "../../utils/cardChecklists.js";
+import type { CangeAgentKit } from "../../index.js";
+import { currentStepOf, realDraftOf } from "../step-draft.js";
 
 interface CardReadOptions {
   flowId?: string;
@@ -150,7 +153,7 @@ export function registerCardReadCommand(cardCommand: Command): void {
               }
               try {
                 const result = await kit.contracts.getCard({ flowId, cardId, withRelationObjects: false });
-                return buildLeanRead(result, request, profile);
+                return { ...buildLeanRead(result, request, profile), checklists: readCardChecklists(result.raw) };
               } catch (error) {
                 // Um card com erro não derruba o lote — vira entrada de erro
                 // legível E entra na contagem: lote incompleto sai com exit 5,
@@ -173,6 +176,21 @@ export function registerCardReadCommand(cardCommand: Command): void {
               }
             }
           );
+          // Card 1597270: quem marcou cada item, com o nome (1 leitura de usuários para o lote).
+          const allChecklists = cards.flatMap((card) =>
+            Array.isArray((card as { checklists?: unknown }).checklists)
+              ? ((card as { checklists: ReturnType<typeof readCardChecklists> }).checklists)
+              : []
+          );
+          const names = await checklistUserNames(kit, flowId, checkedByIds(allChecklists));
+          for (const card of cards as Array<Record<string, unknown>>) {
+            if (!Array.isArray(card.checklists)) continue;
+            if (profile !== "lean" && card.checklists.length === 0) {
+              delete card.checklists;
+              continue;
+            }
+            card.checklists = checklistViews(card.checklists as ReturnType<typeof readCardChecklists>, names);
+          }
           const envelope = {
             count: cards.length,
             ok: cards.length - errors - notAttempted,
@@ -193,24 +211,120 @@ export function registerCardReadCommand(cardCommand: Command): void {
           throw new CangeCliUsageError("Informe --card-id (ou --card-ids para lote).");
         }
 
-        const result = await kit.contracts.getCard({
+        const fetched = await kit.contracts.getCard({
           flowId: options.flowId,
           cardId: options.cardId,
           withRelationObjects: false
         });
-        const read = buildLeanRead(result, request, profile);
+        // Card 1597270: o rascunho da etapa atual (o que a tela mostra preenchido antes do
+        // mover; o GET /card não o traz) vence a passagem anterior do mesmo formulário.
+        const { raw, draftTitles } = await withStepDraft(kit, options.cardId, fetched.raw);
+        const result = { ...fetched, raw };
+        const checklists = readCardChecklists(raw);
+        const names = await checklistUserNames(kit, flowId, checkedByIds(checklists));
+        // Enxuto: `checklists` sempre (vazio = []); --full: só quando há (o formato completo é o de antes).
+        const read = {
+          ...buildLeanRead(result, request, profile),
+          ...(draftTitles.length > 0 ? { draft: draftTitles } : {}),
+          ...(profile === "lean" || checklists.length > 0 ? { checklists: checklistViews(checklists, names) } : {})
+        };
         return profile === "lean" ? dropEmpty(read) : read;
       })
     );
 
   annotateCommand(command, {
     envelope:
-      "Enxuto (padrão): { cardId, title, flowId, flowName, stepId, stepName, due (\"27/10/2026 00:00\", hora de Brasília, ou null), completedAt?, responsible ({id, name} ou null), tags ([{id, name}], sem etiqueta = []), archived, complete, fields: [{id, title, value} | {id, title, cards: [{cardId, label}]} | {id, title, entries: [{entryId, label}]}] } (rich text em markdown; valor acima de 600 caracteres sai cortado com a dica do --fields; --fields \"<título>\" traz só esses campos, inteiros; --field-ids devolve o valor original). " +
+      "Enxuto (padrão): { cardId, title, flowId, flowName, stepId, stepName, due (\"27/10/2026 00:00\", hora de Brasília, ou null), completedAt?, responsible ({id, name} ou null), tags ([{id, name}], sem etiqueta = []), archived, complete, fields: [{id, title, value} | {id, title, cards: [{cardId, label}]} | {id, title, entries: [{entryId, label}]}], draft?: [títulos que estão no rascunho da etapa atual (vão no mover)], checklists: [{id, name, pending, items: [{id, description, checked, checkedBy?: {id, name}, updatedAt}]}] (sem checklist = []) } (rich text em markdown; valor acima de 600 caracteres sai cortado com a dica do --fields; --fields \"<título>\" traz só esses campos, inteiros; --field-ids devolve o valor original). " +
       "Com --full: { cardId, title, flowId, flowName, stepId, stepName, createdAt, archived, complete, fieldValues, links?, registerLinks? } — com --card-ids: { count, ok, errors, notAttempted?, aborted?, cards: [<mesmo shape>; card que falhou vira {cardId, error}] }. Lote parcial sai com exit code 5; lote em que NADA foi lido sai com a categoria do erro (ex.: 4). Em 429 o lote PARA e o restante volta como notAttempted.",
     fieldsLocation:
       "fieldValues: chave = field id, valor = texto legível (multi-valor vira array). links: vínculos COMBO_BOX_FLOW_FIELD — [{cardId, label}] (acha os FILHOS de um pai). registerLinks: COMBO_BOX_REGISTER_FIELD — [{entryId, label}] (o entryId pronto p/ usar em campo de register de outro card)",
     example: 'card read --card-id 1223901 --fields "Valor,Data da ligação"  ·  card read --flow-id 22795 --card-ids 1223901,1223902'
   });
+}
+
+/**
+ * Card 1597270: junta o rascunho da etapa atual ao cartão lido. O `GET /card` só traz
+ * respostas enviadas; o rascunho (`GET /form/pre-answer`, o que a tela mostra preenchido) vem
+ * à parte e, por campo, vence a passagem anterior do mesmo formulário. Falha na leitura do
+ * rascunho não derruba a leitura do cartão (sai como antes). Só no cartão único: no lote
+ * seria uma leitura a mais por cartão.
+ */
+async function withStepDraft(
+  kit: CangeAgentKit,
+  cardId: string,
+  raw: unknown
+): Promise<{ raw: unknown; draftTitles: string[] }> {
+  const record = asRecord(raw);
+  const step = currentStepOf(raw);
+  if (!record || step.formId === undefined) return { raw, draftTitles: [] };
+  let preRaw: unknown;
+  try {
+    // Sem `withNormalizeData`: no back ele quebra (500) com rascunho de campo de texto; o
+    // rótulo da opção sai das `fields` da própria resposta (abaixo).
+    preRaw = (await kit.contracts.getPreAnswer({ cardId, formId: step.formId }))?.raw;
+  } catch {
+    return { raw, draftTitles: [] };
+  }
+  const draft = realDraftOf(preRaw, step.formId);
+  const labels = optionLabels(asRecord(preRaw)?.fields);
+  const rows = toRecordArray(draft?.form_answer_fields)
+    .filter((row) => !isDeleted(row))
+    .map((row) => withOptionLabel(row, labels));
+  if (!draft || rows.length === 0) return { raw, draftTitles: [] };
+  const keyOf = (row: Record<string, unknown>) =>
+    String(pickIdish(row, ["field_id", "id_field"]) ?? pickIdish(asRecord(row.field) ?? {}, ["id_field", "field_id", "id"]) ?? "");
+  const keys = new Set(rows.map(keyOf));
+  const answers = toRecordArray(record.form_answers).map((answer) =>
+    String(answer.form_id ?? answer.id_form) === String(step.formId)
+      ? { ...answer, form_answer_fields: toRecordArray(answer.form_answer_fields).filter((row) => !keys.has(keyOf(row))) }
+      : answer
+  );
+  answers.push({ ...draft, form_answer_fields: rows });
+  const titles: string[] = [];
+  for (const row of rows) {
+    const title = pickText(asRecord(row.field) ?? {}, ["title"]);
+    if (title !== undefined && !titles.includes(title)) titles.push(title);
+  }
+  return { raw: { ...record, form_answers: answers }, draftTitles: titles };
+}
+
+/** Rótulo de cada opção dos campos do formulário (`fields[].options`), por campo e valor. */
+function optionLabels(fields: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const field of toRecordArray(fields)) {
+    const id = pickIdish(field, ["id_field", "id"]);
+    if (id === undefined) continue;
+    for (const option of toRecordArray(field.options)) {
+      const value = pickText(option, ["value"]);
+      const label = pickText(option, ["label", "title", "name"]);
+      if (value !== undefined && label !== undefined) out.set(`${id}:${value}`, label);
+    }
+  }
+  return out;
+}
+
+/** O rascunho vem cru (sem `valueString`): campo de opção ganha o rótulo, como a tela mostra. */
+function withOptionLabel(row: Record<string, unknown>, labels: Map<string, string>): Record<string, unknown> {
+  if (pickText(row, ["valueString"]) !== undefined) return row;
+  const id = pickIdish(row, ["field_id", "id_field"]) ?? pickIdish(asRecord(row.field) ?? {}, ["id_field", "id"]);
+  const value = pickText(row, ["value"]);
+  const label = id !== undefined && value !== undefined ? labels.get(`${id}:${value}`) : undefined;
+  return label !== undefined ? { ...row, valueString: label } : row;
+}
+
+/** Nomes de quem marcou itens (seletor de usuários do fluxo); sem acesso, só os ids. */
+async function checklistUserNames(kit: CangeAgentKit, flowId: string, ids: number[]): Promise<Map<number, string>> {
+  const names = new Map<number, string>();
+  if (ids.length === 0) return names;
+  try {
+    const { users } = await kit.contracts.listUsersByFlow({ flowId });
+    for (const user of users) {
+      if (user.name) names.set(Number(user.id), user.name);
+    }
+  } catch {
+    // Nome é conforto: sem a lista, `checkedBy` sai só com o id.
+  }
+  return names;
 }
 
 /** Monta a visão enxuta a partir do envelope do getCard (single e lote usam o mesmo). */

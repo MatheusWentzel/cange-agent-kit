@@ -32,6 +32,7 @@ import { registerToolCallCommand } from "./commands/tool-call.js";
 import { registerToolProposeCommand } from "./commands/tool-propose.js";
 import { registerAuthCommand } from "./commands/auth.js";
 import { registerCardAddChildCommand } from "./commands/card-add-child.js";
+import { registerCardChecklistCommands } from "./commands/card-checklist.js";
 import { registerCardAddLabelCommand } from "./commands/card-add-label.js";
 import { registerCardCommentCreateCommand } from "./commands/card-comment-create.js";
 import { registerCardRelationshipCommand } from "./commands/card-relationship.js";
@@ -146,6 +147,7 @@ export function createProgram(): Command {
   registerCardAddLabelCommand(cardCommand);
   registerCardRelationshipCommand(cardCommand);
   registerCardAddChildCommand(cardCommand);
+  registerCardChecklistCommands(cardCommand);
   // C4 (06/10): contar e somar no kit (no lugar de python/jq sobre a lista).
   registerCardsAggregateCommands(cardCommand);
 

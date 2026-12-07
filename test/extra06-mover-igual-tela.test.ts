@@ -175,6 +175,21 @@ function putFormAnswer(body: Record<string, any>): void {
   }
 }
 
+/**
+ * Card 1597270: o `POST /form/pre-new-answer` (o `card update-values` da etapa atual) grava no
+ * RASCUNHO da etapa, como o autosave da tela: cria se não há, e cada chave recebida é apagada
+ * e regravada (linha nova, data nova). Não toca nas respostas enviadas.
+ */
+function postPreNewAnswer(body: Record<string, any>): void {
+  if (!preAnswer || preAnswer.form_id !== body.id_form) preAnswer = draft([], { form_id: body.id_form });
+  for (const [name, value] of Object.entries(body.values as Record<string, unknown>)) {
+    const field = fields.find((item) => item.name === name)!;
+    preAnswer.form_answer_fields = preAnswer.form_answer_fields.filter((item: any) => item.field_id !== field.id_field);
+    clock += 1000;
+    preAnswer.form_answer_fields.push(stamped(field.id_field as number, String(value), new Date(clock).toISOString()));
+  }
+}
+
 let dir = "";
 async function payloadFile(body: Record<string, unknown>): Promise<string> {
   const file = join(dir, `move-${Math.random().toString(36).slice(2)}.json`);
@@ -275,6 +290,10 @@ beforeEach(() => {
     if (method === "PUT" && url.pathname === "/form/answer") {
       putFormAnswer(body);
       return json({ id_card: 55 });
+    }
+    if (method === "POST" && url.pathname === "/form/pre-new-answer") {
+      postPreNewAnswer(body ?? {});
+      return json({ ...preAnswer });
     }
     if (method === "POST" && url.pathname === "/card/v2/move-step") return json({ id_card: 55, flow_step_id: body?.to_step_id });
     return json({ message: `rota não mockada: ${method} ${url.pathname}` }, 404);
@@ -417,8 +436,9 @@ describe("EXTRA-06 D1: card move lê a pré-resposta da etapa atual e reenvia", 
     expect(dry?.calls[0]?.payload.values).toEqual({ h_horas: 1, h_resp: 76 });
   });
 
-  it("F1: card update-values na confirmada DEPOIS do rascunho: a confirmada vence o campo", async () => {
-    // Rascunho mais antigo que a confirmada: o PUT /form/answer grava na confirmada (a mais recente).
+  it("F1 (card 1597270): card update-values grava no rascunho mesmo com confirmada mais nova; o mover leva o valor", async () => {
+    // Antes do card 1597270 o PUT /form/answer gravava na confirmada (a mais recente). Agora o
+    // campo da etapa atual vai sempre para o rascunho, e a linha nova do rascunho vence no mover.
     preAnswer = draft([stamped(30, "1", "2026-10-04T10:00:00.000Z"), stamped(33, "76", "2026-10-04T10:00:00.000Z")], {
       dt_created: "2026-10-02T10:00:00.000Z"
     });
@@ -434,7 +454,8 @@ describe("EXTRA-06 D1: card move lê a pré-resposta da etapa atual e reenvia", 
     delete process.env[FORCE_DRY_RUN_ENV];
     await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Horas=9"]);
     expect(process.exitCode ?? 0).toBe(0);
-    expect(confirmed[2]!.form_answer_fields.map((item: any) => [item.field_id, item.value])).toContainEqual([30, "9"]);
+    expect(preAnswer!.form_answer_fields.map((item: any) => [item.field_id, item.value])).toContainEqual([30, "9"]);
+    expect(confirmed[2]!.form_answer_fields.map((item: any) => [item.field_id, item.value])).toEqual([[30, "4"]]);
 
     requests.length = 0;
     await run(["card", "move", "--card-id", "55", "--flow-id", "316", "--to", "Agendamento"]);
@@ -545,7 +566,7 @@ describe("EXTRA-06 D1: card move lê a pré-resposta da etapa atual e reenvia", 
 });
 
 describe("EXTRA-06 D1: card update-values seguido de card move preserva o valor", () => {
-  it("o PUT grava no rascunho (a resposta mais recente) e o mover seguinte reenvia o valor", async () => {
+  it("o update-values grava no rascunho (POST /form/pre-new-answer) e o mover seguinte reenvia o valor", async () => {
     preAnswer = draft([row(33, "76")]);
     await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Horas=7"]);
     expect(process.exitCode ?? 0).toBe(0);
@@ -567,10 +588,13 @@ describe("EXTRA-06 D1: card update-values seguido de card move preserva o valor"
     expect(moveBody()?.values).toEqual({ h_resp: 76, h_horas: 7 });
   });
 
-  it("rascunho mais antigo que a resposta confirmada: o PUT grava na confirmada e o mover leva o valor mesmo assim", async () => {
+  it("rascunho mais antigo que a resposta confirmada: grava no rascunho (não na confirmada) e o mover leva o valor", async () => {
     preAnswer = draft([row(33, "76")], { dt_created: "2026-09-01T10:00:00.000Z" });
     await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Horas=6"]);
-    expect(confirmed[1]!.form_answer_fields.map((item: any) => [item.field_id, item.value])).toContainEqual([30, "6"]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(preAnswer!.form_answer_fields.map((item: any) => [item.field_id, item.value])).toContainEqual([30, "6"]);
+    expect(confirmed[1]!.form_answer_fields.some((item: any) => item.field_id === 30)).toBe(false);
+    expect(requests.some((request) => request.method === "PUT" && request.path === "/form/answer")).toBe(false);
 
     await run(["card", "move", "--card-id", "55", "--flow-id", "316", "--to", "Agendamento"]);
     expect(process.exitCode ?? 0).toBe(0);
