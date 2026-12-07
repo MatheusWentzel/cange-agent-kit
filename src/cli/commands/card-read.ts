@@ -13,6 +13,7 @@ import { cardStateOf, dueLabel } from "../../utils/cardState.js";
 import { dropEmpty, htmlToMarkdown, looksLikeHtml, type OutputProfile } from "../../utils/lean.js";
 import { TRUNCATED_VALUE_MARKER, listFieldTitles, matchFieldsByKey } from "../../utils/valueResolver.js";
 import type { NormalizedField } from "../../schemas/fields.js";
+import { cardChecklists } from "../../contracts/raw-adapters.js";
 import { annotateCommand } from "../command-metadata.js";
 import { createCommandAction, withExitCode } from "../context.js";
 import { envCardId, envFlowId } from "../env-defaults.js";
@@ -219,7 +220,7 @@ function buildLeanRead(
   request: FieldRequest | undefined,
   profile: OutputProfile = "full"
 ): Record<string, unknown> {
-  const s = result.summary as Record<string, unknown>;
+  const s: Record<string, unknown> = { ...(result.summary as Record<string, unknown>), ...cardChecklists(result.raw) };
   const extracted = extractValuesAndLinks(result.raw);
   if (profile === "lean") {
     return buildAgentRead(s, extracted, request, result.raw);

@@ -2,6 +2,7 @@ import type { Command } from "commander";
 
 import { CangeCliUsageError } from "../../client/errors.js";
 import { dropEmpty } from "../../utils/lean.js";
+import { cardChecklists } from "../../contracts/raw-adapters.js";
 import { annotateCommand } from "../command-metadata.js";
 import { createCommandAction } from "../context.js";
 import { envCardId, envFlowId } from "../env-defaults.js";
@@ -53,7 +54,7 @@ export function registerCardGetCommand(cardCommand: Command): void {
         });
 
         const requestedFieldIds = parseFieldIds(options.fieldIds);
-        let summary = result.summary as Record<string, unknown>;
+        let summary: Record<string, unknown> = { ...(result.summary as Record<string, unknown>), ...cardChecklists(result.raw) };
         if (requestedFieldIds.length > 0) {
           const sourceFields =
             (summary.fieldValues as Record<string, unknown>) ??

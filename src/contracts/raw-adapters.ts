@@ -372,7 +372,6 @@ export function summarizeCard(raw: unknown): CardSummary {
     fieldValues: flattenedFields,
     fields: flattenedFields,
     archived: pickBoolean(record, ["archived"]),
-    ...summarizeChecklists(record.checklists),
     complete: pickBoolean(record, ["complete"])
   });
 }
@@ -665,6 +664,14 @@ export const CARD_CHECKLIST_ITEMS_MAX = 60;
  * Checklists do `GET /card/` (a rota carrega `checklists[].checklist_items[]`): nome, itens
  * na ordem da tela, feitos e total. Sem checklist = nada (a chave nem aparece). Pura.
  */
+/**
+ * Checklists do cartão para `card read`/`card get` (só eles: o resumo das listagens não leva,
+ * para `my-tasks` e afins não crescerem). Pura.
+ */
+export function cardChecklists(raw: unknown): { checklists?: import("./types.js").CardChecklistSummary[] } {
+  return summarizeChecklists(extractCardRecord(raw)?.checklists);
+}
+
 export function summarizeChecklists(value: unknown): { checklists?: import("./types.js").CardChecklistSummary[] } {
   if (!Array.isArray(value) || value.length === 0) return {};
   const lists = [...(value as Array<Record<string, unknown>>)].sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0));
@@ -678,7 +685,9 @@ export function summarizeChecklists(value: unknown): { checklists?: import("./ty
       name: typeof l.name === "string" && l.name.trim() ? l.name.trim() : "Checklist",
       done: items.filter((i) => String(i.checked ?? "") === "S").length,
       total: items.length,
-      items: shown.map((i) => ({ item: String(i.description ?? "").trim(), done: String(i.checked ?? "") === "S" }))
+      items: shown.map((i) => ({ item: String(i.description ?? "").trim(), done: String(i.checked ?? "") === "S" })),
+      // Passou do teto de itens: os que faltam não são "checklist vazio" (done/total contam todos).
+      ...(shown.length < items.length ? { truncated: true } : {})
     };
   });
   return { checklists };

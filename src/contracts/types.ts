@@ -86,6 +86,8 @@ export interface CardChecklistSummary {
   done: number;
   total: number;
   items: Array<{ item: string; done: boolean }>;
+  /** Itens cortados pelo teto de 60 (done/total contam todos). */
+  truncated?: boolean;
 }
 
 export interface FlowViewSortItem {

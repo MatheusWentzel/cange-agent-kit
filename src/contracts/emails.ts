@@ -9,7 +9,8 @@ import { extractArray } from "./raw-adapters.js";
  *  - um e-mail inteiro: `GET /email/p/detail` (corpo HTML e o JSON do Postmark).
  * A lista da tela confere só o acesso ao FLUXO; quem confere o acesso ao CARTÃO (Visão
  * restrita, Solicitante, perfil personalizado) é o comando, lendo o cartão antes (ver
- * `card emails`). O detalhe já confere o cartão no back.
+ * `card emails`). O detalhe só confere o cartão no back quando a restrição de e-mail por cartão
+ * está ligada; o comando confere que o e-mail é do cartão pedido.
  */
 
 export interface CardEmailSummary {
@@ -69,10 +70,12 @@ export function emailHtmlToText(html: string): string {
     .replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, " ")
     .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, "\n")
     .replace(/<[^>]*>/g, " ")
-    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCodePoint(Number.parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(Number(n)))
     .replace(/&([a-zA-Z]+);/g, (m, name) => ENTITIES[name] ?? m)
     .replace(/[ \t]+/g, " ")
-    .replace(/\n\s*\n+/g, "\n\n")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
@@ -101,7 +104,8 @@ export function summarizeCardEmail(row: Record<string, unknown>): CardEmailSumma
     to: str(row.to),
     cc: str(row.cc),
     subject: str(row.subject) ?? "(sem assunto)",
-    date: str(row.date) ?? str(row.dt_created),
+    // ISO sempre: dt_created (o `date` é o cabeçalho do Postmark, em texto livre).
+    date: str(row.dt_created) ?? str(row.date),
     attachments: files.map((f) => str(f.original_name) ?? "arquivo").filter(Boolean)
   };
 }

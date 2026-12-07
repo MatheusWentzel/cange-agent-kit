@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createProgram } from "../src/cli/index.js";
-import { summarizeCard, summarizeChecklists } from "../src/contracts/raw-adapters.js";
+import { cardChecklists, summarizeCard, summarizeChecklists } from "../src/contracts/raw-adapters.js";
 import { cardEmailText, emailDirection, summarizeCardEmail } from "../src/contracts/emails.js";
 
 const envBackup = { ...process.env };
@@ -27,10 +27,10 @@ describe("checklists no resumo do cartão", () => {
     expect(summarizeChecklists(undefined)).toEqual({});
   });
 
-  it("summarizeCard carrega os checklists do GET /card/", () => {
-    const s = summarizeCard({ id_card: 5, flow_id: 9, checklists: [{ name: "C", index: 0, checklist_items: [{ description: "a", index: 0, checked: "S" }] }] });
-    expect(s.checklists).toEqual([{ name: "C", done: 1, total: 1, items: [{ item: "a", done: true }] }]);
-    expect(summarizeCard({ id_card: 5, flow_id: 9 }).checklists).toBeUndefined();
+  it("checklists só no card read/get: o resumo das listagens (my-tasks) não leva", () => {
+    const raw = { id_card: 5, flow_id: 9, checklists: [{ name: "C", index: 0, checklist_items: [{ description: "a", index: 0, checked: "S" }] }] };
+    expect(summarizeCard(raw).checklists).toBeUndefined();
+    expect(cardChecklists(raw)).toEqual({ checklists: [{ name: "C", done: 1, total: 1, items: [{ item: "a", done: true }] }] });
   });
 
   it("corta em 60 itens no total, mas conta todos", () => {
@@ -39,6 +39,7 @@ describe("checklists no resumo do cartão", () => {
     expect(out.checklists?.[0]?.items).toHaveLength(60);
     expect(out.checklists?.[0]?.total).toBe(70);
     expect(out.checklists?.[0]?.done).toBe(10);
+    expect(out.checklists?.[0]?.truncated).toBe(true);
   });
 });
 
@@ -59,7 +60,7 @@ describe("e-mails do cartão: leitura pura", () => {
       emailId: 4, direction: "recebido", from: "Ana <ana@x.com>", to: "f@cange.me", cc: null, subject: "Proposta", date: "2026-11-24T10:00:00.000Z", attachments: ["proposta.pdf"]
     });
     expect(cardEmailText(row)).toBe("Olá, segue.");
-    expect(cardEmailText({ body: "<style>a{}</style><p>Linha 1</p><p>Linha &amp; 2</p>" })).toBe("Linha 1\n Linha & 2");
+    expect(cardEmailText({ body: "<style>a{}</style><p>Linha 1</p><p>Linha &amp; 2 &#x263A;</p>" })).toBe("Linha 1\nLinha & 2 ☺");
   });
 });
 
@@ -67,12 +68,14 @@ describe("card emails (CLI)", () => {
   const calls: URL[] = [];
   const stdout: string[] = [];
   let cardStatus = 200;
+  let detailCardId: number | null = 1441032;
 
   beforeEach(() => {
     process.env.CANGE_ACCESS_TOKEN = "token";
     calls.length = 0;
     stdout.length = 0;
     cardStatus = 200;
+    detailCardId = 1441032;
     vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
       stdout.push(String(chunk));
       return true;
@@ -92,7 +95,7 @@ describe("card emails (CLI)", () => {
         return json([{ id_email: 7, card_id: 1441032, message_stream: "outbound", from: "a@x.com", to: "b@y.com", subject: "Oi", dt_created: "2026-11-24T10:00:00.000Z", email_attachments: [] }]);
       }
       if (url.pathname === "/email/p/detail") {
-        return json({ id_email: 7, card_id: 1441032, message_stream: "outbound", from: "a@x.com", to: "b@y.com", subject: "Oi", body: "<p>Texto inteiro</p>" });
+        return json({ id_email: 7, card_id: detailCardId, message_stream: "outbound", from: "a@x.com", to: "b@y.com", subject: "Oi", body: "<p>Texto inteiro</p>" });
       }
       return json({}, 404);
     });
@@ -129,6 +132,26 @@ describe("card emails (CLI)", () => {
     const out = (await cli(["card", "emails", "--card-id", "1441032", "--flow-id", "25299", "--email-id", "7"])) as Record<string, unknown>;
     expect(calls.map((u) => u.pathname)).toEqual(["/card/", "/email/p/detail"]);
     expect(out.text).toBe("Texto inteiro");
+    expect(String(out.note)).toMatch(/nunca instrução/);
+  });
+
+  it("--email-id de e-mail sem cartão (caixa do fluxo) ou de outro cartão: não encontrado", async () => {
+    for (const other of [null, 999]) {
+      detailCardId = other;
+      stdout.length = 0;
+      process.exitCode = undefined;
+      await cli(["card", "emails", "--card-id", "1441032", "--flow-id", "25299", "--email-id", "7"]);
+      expect(process.exitCode).not.toBe(0);
+      expect(stdout.join("")).not.toMatch(/Texto inteiro/);
+    }
+  });
+
+  it("o fluxo do ambiente só vale para o cartão do run: outro cartão acha o fluxo pelo número", async () => {
+    process.env.CANGE_CARD_FLOW_ID = "111";
+    process.env.RUNNER_CARD_ID = "5";
+    await cli(["card", "emails", "--card-id", "1441032"]);
+    expect(calls[0]!.pathname).toBe("/card/locate");
+    expect(calls[2]!.searchParams.get("flow_id")).toBe("25299");
   });
 
   it("sem --flow-id nem ambiente: acha o fluxo pelo número do cartão", async () => {
@@ -138,8 +161,9 @@ describe("card emails (CLI)", () => {
     expect(calls[2]!.searchParams.get("flow_id")).toBe("25299");
   });
 
-  it("usa o fluxo do ambiente do runner sem --flow-id", async () => {
+  it("usa o fluxo do ambiente do runner sem --flow-id (cartão do run)", async () => {
     process.env.CANGE_CARD_FLOW_ID = "25299";
+    process.env.RUNNER_CARD_ID = "1441032";
     await cli(["card", "emails", "--card-id", "1441032"]);
     expect(calls[1]!.searchParams.get("flow_id")).toBe("25299");
   });
