@@ -47,6 +47,23 @@ const IDEMPOTENT_WRITE = [/\/step-relationships$/, /^\/field\/card-config$/, /^\
  * A rota antiga `POST /field` (única que cria campo de ligação) IGNORA `variation`: o campo nascia sem
  * buscar/criar definido. A Build API (PATCH do campo) grava. Achado de 07/12/2026.
  */
+const requiredMessage = (title: string) => `O campo ${title} é obrigatório!`;
+
+/**
+ * Obrigatoriedade de campo criado pela rota antiga (que dá 500 com `validations` na criação):
+ * PATCH da Build API com `required` + `validations`, que é o que a tela grava.
+ */
+async function finishRequired(
+  client: BuilderSession["kit"]["client"],
+  owner: { kind: "flow" | "register"; id: number },
+  idField: number,
+  title: string
+): Promise<void> {
+  const path =
+    owner.kind === "flow" ? `/flow/v2/build/flows/${owner.id}/fields/${idField}` : `/register/v2/build/registers/${owner.id}/fields/${idField}`;
+  await client.patch(path, { body: { required: "1", validations: [{ type: "required", params: requiredMessage(title) }] } });
+}
+
 async function setLinkVariation(
   client: BuilderSession["kit"]["client"],
   owner: { kind: "flow" | "register"; id: number },
@@ -97,6 +114,8 @@ export interface ManifestItem {
   form_id?: number;
   owner?: string;
   adopted?: boolean;
+  /** Passos que faltaram depois da criação (o apply parou no meio): o próximo plano termina. */
+  pending?: Array<"form_id" | "variation" | "required">;
 }
 
 export interface Manifest {
@@ -142,6 +161,8 @@ export type Op =
       legacy: boolean;
     }
   | { id: string; kind: "field.update"; ref: string; label: string; changes: { variation?: string; max_length?: number } }
+  | { id: string; kind: "field.finish"; ref: string; label: string }
+  | { id: string; kind: "item.finish"; ref: string; label: string }
   | { id: string; kind: "edges.set"; label: string; flow: string; pairs: Array<[string, string, "0" | "1"]> }
   | { id: string; kind: "rule.field"; label: string; field: string; flow: string; rule: number }
   | { id: string; kind: "rule.step"; label: string; flow: string; rule: number }
@@ -271,6 +292,13 @@ export async function plan(
     }
   }
 
+  // ---------- término do que ficou pela metade num apply anterior (review do Alex, PR 32) ----------
+  for (const [ref, item] of Object.entries(manifest.items)) {
+    if (!item.pending?.length) continue;
+    const kind = ref.startsWith("f:") || ref.startsWith("rf:") ? "field.finish" : "item.finish";
+    ops.push({ id: `${kind}:${ref}`, kind, ref, label: `terminar ${ref} (faltou: ${item.pending.join(", ")})` });
+  }
+
   // ---------- campos (todos depois dos cadastros/fluxos/etapas) ----------
   const plannedNames: Record<string, string> = {};
   const planFields = async (owner: string, form: string, fields: BlueprintField[], refOf: (k: string) => string, offset: number) => {
@@ -349,6 +377,13 @@ export async function plan(
       const what = [changes.variation ? `busca/criação ${String(live.variation ?? "vazio")} → ${changes.variation}` : "", changes.max_length ? `múltiplo → ${changes.max_length === 2 ? "sim" : "não"}` : ""].filter(Boolean).join(", ");
       ops.push({ id: `field.update:${ref}`, kind: "field.update", ref, changes, label: `ajustar "${f.title}" (${what})` });
     }
+  }
+
+  for (const r of bp.registers) for (const f of r.fields) {
+    if (f.rules?.length || f.autocomplete) warnings.push(`cadastro ${r.key}.${f.key}: regra/autocompletar de campo de cadastro não é aplicado pelo builder; ajuste pela tela`);
+  }
+  for (const [where, f] of [...bp.registers.flatMap((r) => r.fields.map((f) => [`${r.key}.${f.key}`, f] as const)), ...bp.flows.flatMap((fl) => [...fl.init_fields, ...fl.steps.flatMap((st) => st.fields)].map((f) => [`${fl.key}.${f.key}`, f] as const))]) {
+    if (f.unique) warnings.push(`campo ${where}: "valor único" não é aplicado pelo builder; marque pela tela`);
   }
 
   // ---------- transições ----------
@@ -475,6 +510,7 @@ export async function apply(
   const planFile = JSON.parse(fs.readFileSync(input.planPath, "utf8")) as PlanFile & { planned_names: Record<string, string> };
   if (planFile.company_id !== session.companyId) throw new Error(`O plano é da empresa ${planFile.company_id}.`);
   if (planFile.blocked.length) throw new Error(`O plano tem bloqueios; resolva e gere outro plano.`);
+  if (!Number.isFinite(input.maxAgeMin) || input.maxAgeMin <= 0) throw new Error("--max-age-min precisa ser um número positivo.");
   const ageMin = (Date.now() - Date.parse(planFile.created_at)) / 60000;
   if (ageMin > input.maxAgeMin) throw new Error(`Plano com ${Math.round(ageMin)} min: gere um novo (limite ${input.maxAgeMin}).`);
   const bpText = fs.readFileSync(planFile.blueprint_path, "utf8");
@@ -488,7 +524,19 @@ export async function apply(
   session = { ...session, kit: { ...session.kit, client: pacedClient(session.kit.client) } };
   const client = session.kit.client;
   const ctx: Ctx = { bp, manifest, plannedNames: planFile.planned_names ?? {} };
-  const save = () => fs.writeFileSync(planFile.manifest_path, JSON.stringify(manifest, null, 1) + "\n");
+  // Gravação atômica (tmp + rename) e trava contra dois apply ao mesmo tempo no mesmo manifesto.
+  const save = () => {
+    const tmp = `${planFile.manifest_path}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(manifest, null, 1) + "\n");
+    fs.renameSync(tmp, planFile.manifest_path);
+  };
+  const lockPath = `${planFile.manifest_path}.lock`;
+  try {
+    fs.writeFileSync(lockPath, String(process.pid), { flag: "wx" });
+  } catch {
+    throw new Error(`Outro apply está rodando neste manifesto (${lockPath}). Se não estiver, apague a trava e tente de novo.`);
+  }
+  process.once("exit", () => fs.rmSync(lockPath, { force: true }));
   const record = (op: string, ref?: string, id?: number) => manifest.journal.push({ at: new Date().toISOString(), op, ...(ref ? { ref } : {}), ...(id ? { id } : {}) });
   const resolver: RefResolver = {
     id: (ref) => manifest.items[ref]?.id ?? (ref.startsWith("fm:") ? formIdOf(ref) : undefined),
@@ -505,10 +553,10 @@ export async function apply(
     if (isRec(r.raw)) return isRec((r.raw as Rec).data) ? ((r.raw as Rec).data as Rec) : (r.raw as Rec);
     return r;
   };
-  const conditionInput = (c: BlueprintCondition) => ({
-    ...c,
-    field: typeof c.field === "number" ? c.field : resolver.id(c.field) ?? fail(`campo ${c.field} sem id`)
-  });
+  const conditionInput = (raw: BlueprintCondition) => {
+    const { from_parent: _fp, ...c } = resolveTokens(raw, resolver);
+    return { ...c, field: typeof c.field === "number" ? c.field : resolver.id(c.field) ?? fail(`campo ${c.field} sem id`) };
+  };
 
   const structures = new Map<number, ReturnType<typeof readFlowStructure>>();
   let done = 0;
@@ -532,9 +580,11 @@ export async function apply(
           const r = bp.registers.find((x) => x.key === op.key)!;
           const d = data(await client.post("/register/v2/build/registers", { body: { name: r.name, ...(r.color ? { color: r.color } : {}), ...(r.icon ? { icon: r.icon } : {}), isPrivate: r.private ? "1" : "0" } }));
           const id = num(d.id_register) ?? num((d.register as Rec)?.id_register) ?? fail("cadastro criado sem id_register");
+          manifest.items[op.ref] = { id, pending: ["form_id"] };
+          save();
           let formId = num(d.form_id) ?? num((d.register as Rec)?.form_id);
           if (!formId) formId = num((await client.get<Rec>("/register", { query: { id_register: String(id) } }))?.form_id);
-          manifest.items[op.ref] = { id, ...(formId ? { form_id: formId } : {}) };
+          manifest.items[op.ref] = { id, ...(formId ? { form_id: formId } : { pending: ["form_id"] }) };
           record(op.id, op.ref, id);
           break;
         }
@@ -542,9 +592,11 @@ export async function apply(
           const f = findFlow(bp, op.key);
           const d = data(await client.post("/flow/v2/build/flows", { body: { name: f.name, ...(f.color ? { color: f.color } : {}), ...(f.icon ? { icon: f.icon } : {}), ...(f.button_add_name ? { button_add_name: f.button_add_name } : {}), isPrivate: f.private ? "1" : "0" } }));
           const id = num(d.id_flow) ?? num((d.flow as Rec)?.id_flow) ?? fail("fluxo criado sem id_flow");
+          manifest.items[op.ref] = { id, pending: ["form_id"] };
+          save();
           let formId = num(d.form_init_id) ?? num((d.flow as Rec)?.form_init_id);
           if (!formId) formId = num((await client.get<Rec>("/flow", { query: { id_flow: String(id) } }))?.form_init_id);
-          manifest.items[op.ref] = { id, ...(formId ? { form_id: formId } : {}) };
+          manifest.items[op.ref] = { id, ...(formId ? { form_id: formId } : { pending: ["form_id"] }) };
           record(op.id, op.ref, id);
           break;
         }
@@ -559,20 +611,59 @@ export async function apply(
           if (s.due) Object.assign(payload, { due_time: s.due.value, due_time_type: -1, due_time_bd: s.due.business_days ? "1" : "0" });
           const d = data(await client.post(`/flow/v2/build/flows/${idFlow}/steps`, { body: payload }));
           const id = num(d.id_step) ?? num((d.step as Rec)?.id_step) ?? fail("etapa criada sem id_step");
+          manifest.items[op.ref] = { id, pending: ["form_id"] };
+          save();
           let formId = num(d.form_id) ?? num((d.form as Rec)?.id_form) ?? num((d.step as Rec)?.form_id);
           if (!formId) {
             const live = await client.get<Rec>("/flow", { query: { id_flow: String(idFlow) } });
             formId = num(((live?.flow_steps as Rec[]) ?? []).find((x) => num(x.id_step) === id)?.form_id);
           }
-          manifest.items[op.ref] = { id, ...(formId ? { form_id: formId } : {}) };
+          manifest.items[op.ref] = { id, ...(formId ? { form_id: formId } : { pending: ["form_id"] }) };
           record(op.id, op.ref, id);
           break;
         }
         case "field.create": {
           const f = fieldOf(bp, op.ref);
-          const created = await createField(session, ctx, op, f, resolver);
+          const created = await createField(session, ctx, op, f, resolver, (item) => {
+            manifest.items[op.ref] = { ...item, owner: op.owner };
+            save();
+          });
           manifest.items[op.ref] = { id: created.id, name: created.name, owner: op.owner, ...(created.formId ? { form_id: created.formId } : {}) };
           record(op.id, op.ref, created.id);
+          break;
+        }
+        case "item.finish": {
+          const item = manifest.items[op.ref]!;
+          const id = item.id;
+          let formId: number | undefined;
+          if (op.ref.startsWith("r:")) formId = num((await client.get<Rec>("/register", { query: { id_register: String(id) } }))?.form_id);
+          else if (op.ref.startsWith("fl:")) formId = num((await client.get<Rec>("/flow", { query: { id_flow: String(id) } }))?.form_init_id);
+          else if (op.ref.startsWith("st:")) {
+            const live = await client.get<Rec>("/flow", { query: { id_flow: String(manifest.items[flowRef(op.ref.slice(3).split(".")[0]!)]!.id) } });
+            formId = num(((live?.flow_steps as Rec[]) ?? []).find((x) => num(x.id_step) === id)?.form_id);
+          }
+          if (!formId) fail(`${op.ref}: não achei o form_id no destino`);
+          manifest.items[op.ref] = { ...item, form_id: formId, pending: undefined };
+          record(op.id, op.ref, id);
+          break;
+        }
+        case "field.finish": {
+          const item = manifest.items[op.ref]!;
+          const f = fieldOf(bp, op.ref);
+          const ownerRef = item.owner ?? `fl:${op.ref.slice(2).split(".")[0]}`;
+          const owner = { kind: ownerRef.startsWith("r:") ? ("register" as const) : ("flow" as const), id: manifest.items[ownerRef]!.id };
+          for (const step of [...(item.pending ?? [])]) {
+            if (step === "variation") {
+              const v = f.link?.variation ?? f.variation;
+              if (v) await setLinkVariation(client, owner, item.id, v);
+            } else if (step === "required") {
+              await finishRequired(client, owner, item.id, f.title);
+            }
+            item.pending = (item.pending ?? []).filter((x) => x !== step);
+            save();
+          }
+          manifest.items[op.ref] = { ...item, pending: undefined };
+          record(op.id, op.ref, item.id);
           break;
         }
         case "field.update": {
@@ -636,7 +727,11 @@ export async function apply(
             ac_parent_field_id: typeof ac.from === "number" ? ac.from : resolver.id(ac.from) ?? fail(`autocompletar: ${ac.from} sem id`)
           };
           if (ac.child) body.ac_child_field_id = resolver.id(ac.child) ?? fail(`autocompletar: ${ac.child} sem id`);
-          if (ac.flow) body.flow_map_id = resolver.id(ac.flow) ?? fail(`autocompletar: ${ac.flow} sem id`);
+          if (ac.flow && ac.flow !== flowRef(op.flow)) {
+            // Review do Alex (PR 32): flow_map_id só para fluxo conectado; no mesmo fluxo a tela não manda,
+            // e com ele o back grava em field_map_ac e o autocompletar não funciona.
+            body.flow_map_id = resolver.id(ac.flow) ?? fail(`autocompletar: ${ac.flow} sem id`);
+          }
           await client.post("/form/auto-complete-rule", { body });
           manifest.done[op.id] = true;
           break;
@@ -664,7 +759,6 @@ export async function apply(
           });
           for (let i = 0; i < rows.length; i += 20) {
             await client.post(`/register/v2/build/registers/${idRegister}/rows`, { body: { rows: rows.slice(i, i + 20) } });
-            manifest.done[op.id] = Number(manifest.done[op.id] ?? 0);
             manifest.done[`rows:${r.key}`] = op.from + Math.min(i + 20, rows.length);
             save();
           }
@@ -712,6 +806,7 @@ export async function apply(
     }
   }
 
+  fs.rmSync(lockPath, { force: true });
   const lines = [
     `APPLY na empresa ${session.companyId}: ${done} de ${planFile.ops.length} operações`,
     ...(failedAt ? [`PAROU em ${failedAt}: ${error}`, "O que foi criado está no manifesto. Corrija e rode plan + apply de novo: o que já existe é pulado."] : ["OK"])
@@ -728,13 +823,14 @@ async function createField(
   ctx: Ctx,
   op: Extract<Op, { kind: "field.create" }>,
   f: BlueprintField,
-  resolver: RefResolver
+  resolver: RefResolver,
+  persist: (item: ManifestItem) => void
 ): Promise<{ id: number; name: string; formId?: number }> {
   const client = session.kit.client;
   const { manifest } = ctx;
   const layout = LAYOUT.has(f.type);
   const required = !layout && f.required;
-  const reqMsg = `O campo ${f.title} é obrigatório!`;
+  const reqMsg = requiredMessage(f.title);
   const isRegister = op.owner.startsWith("r:");
   const ownerItem = manifest.items[op.owner]!;
   const formId = isRegister
@@ -779,14 +875,14 @@ async function createField(
   }
   const got = pick(unwrap(await client.post("/field", { body })));
   if (!got.id) throw new Error(`campo ${op.ref} (rota legada) criado sem id_field`);
+  // Review do Alex (PR 32): o campo entra no manifesto já aqui, com o que falta; se parar no meio,
+  // o próximo plano termina (field.finish) em vez de criar outro.
   const variation = f.link?.variation ?? f.variation;
-  if (variation) {
-    await setLinkVariation(client, { kind: isRegister ? "register" : "flow", id: ownerItem.id }, got.id, variation);
-  }
-  if (required) {
-    // a rota legada devolve 500 com `validations` na criação: obrigatoriedade vai num segundo POST.
-    await client.post("/field", { body: { id_field: got.id, form_id: formId, company_id: session.companyId, validations: [{ type: "required", params: reqMsg }] } });
-  }
+  const pending: Array<"variation" | "required"> = [...(variation ? (["variation"] as const) : []), ...(required ? (["required"] as const) : [])];
+  persist({ id: got.id, name: got.name, form_id: formId, ...(pending.length ? { pending } : {}) });
+  const owner = { kind: isRegister ? ("register" as const) : ("flow" as const), id: ownerItem.id };
+  if (variation) await setLinkVariation(client, owner, got.id, variation);
+  if (required) await finishRequired(client, owner, got.id, f.title);
   return { id: got.id, name: got.name, formId };
 }
 

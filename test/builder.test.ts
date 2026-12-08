@@ -257,3 +257,90 @@ describe("condição dinâmica do filtro (valor do cartão-pai)", () => {
     expect(validateBlueprint(bp).errors.join("\n")).toMatch(/cartão-pai só existe em filtro/);
   });
 });
+
+describe("review do Alex (PR 32)", () => {
+  // Fluxo mínimo da origem: 2 etapas, 1 campo, automações de teste.
+  const STEP_A = 5001, STEP_B = 5002, FIELD = 7001;
+  const flowRaw = {
+    id_flow: 900, name: "Compras", company_id: 50, form_init_id: 1, isPrivate: "1", color: "#000", icon: "FaInbox",
+    form_init: { id_form: 1, fields: [{ id_field: FIELD, name: "a".repeat(40), type: "TEXT_SHORT_FIELD", title: "Pedido", index: 0, required: 0 }] },
+    flow_steps: [
+      { id_step: STEP_A, name: "Novo", index: 0, form_id: 2, color: "#111", icon: "FaInbox", isEndStep: "0", form: { id_form: 2, fields: [] } },
+      { id_step: STEP_B, name: "Feito", index: 1, form_id: 3, color: "#222", icon: "FaCheck", isEndStep: "1", form: { id_form: 3, fields: [] } }
+    ]
+  };
+  const respCond = JSON.stringify([{ index: 0, selectedField: { id_field: -3, name: "-3", type: "COMBO_BOX_USER_FIELD" }, selectedComparator: "Igual a", value: "", valueOptions: ["76"], nameComponent: "OPTION_FILTER" }]);
+  const automations = [
+    { id_automation: 1, name: "HTTP", active: "S", trigger_id: 1, trigger_config_fields: JSON.stringify({ trigger_flow_step_id: [String(STEP_A)] }),
+      actions: [{ action_id: 51, index: 1, action_config_fields: JSON.stringify({ rest_config: JSON.stringify({ method: "POST", baseUrl: "https://erp.exemplo/api", headers: [{ key: "Authorization", value: "Bearer segredo123segredo123" }], body: "{\"token\":\"x\"}" }) }) }] },
+    { id_automation: 2, name: "Usuário", active: "S", trigger_id: 1, trigger_config_fields: JSON.stringify({ trigger_flow_step_id: [String(STEP_A)] }),
+      actions: [{ action_id: 7, index: 1, action_config_fields: JSON.stringify({ action_user_id: STEP_B }) }] },
+    { id_automation: 3, name: "Responsável", active: "S", trigger_id: 1, trigger_config_fields: JSON.stringify({ trigger_flow_step_id: [String(STEP_A)] }),
+      actions: [{ action_id: 10, index: 1, indexCondition: 1, action_config_conditions: JSON.stringify([{ name: "condition", value: respCond }]), action_config_fields: JSON.stringify({ action_flow_step_id: [String(STEP_B)] }) }] }
+  ];
+  const fake = {
+    get: async (path: string) => {
+      if (path === "/flow") return flowRaw;
+      if (path.endsWith("/step-relationships/by-flow")) return { steps: [] };
+      if (path === "/automation/by-flow") return automations;
+      if (path === "/panel/by-flow") return [];
+      return [];
+    }
+  } as any;
+
+  it("tira headers e corpo da chamada HTTP e marca como pendência (nasce desligada)", async () => {
+    const { snapshot } = await import("../src/builder/snapshot.js");
+    const bp = await snapshot(fake, { flowIds: [900] });
+    const http = bp.flows[0]!.automations.find((a) => a.name === "HTTP")!;
+    const rc = JSON.parse(String(http.actions[0]!.config.rest_config));
+    expect(JSON.stringify(bp)).not.toMatch(/segredo123/);
+    expect(rc.headers[0].value).toBe("");
+    expect(rc.body).toBe("");
+    expect(rc.baseUrl).toBe("https://erp.exemplo/api");
+    expect(http.active).toBe(false);
+    expect(http.unresolved?.join(" ")).toMatch(/integração HTTP/);
+  });
+
+  it("id de usuário não vira id de etapa por coincidência", async () => {
+    const { snapshot } = await import("../src/builder/snapshot.js");
+    const bp = await snapshot(fake, { flowIds: [900] });
+    const a = bp.flows[0]!.automations.find((x) => x.name === "Usuário")!;
+    expect(JSON.stringify(a.actions[0]!.config)).not.toMatch(/@ref/);
+    expect(a.unresolved?.join(" ")).toMatch(/action_user_id/);
+  });
+
+  it("condição por Responsável não é copiada: a automação não é criada", async () => {
+    const { snapshot } = await import("../src/builder/snapshot.js");
+    const bp = await snapshot(fake, { flowIds: [900] });
+    const a = bp.flows[0]!.automations.find((x) => x.name === "Responsável")!;
+    expect(a.unresolved?.some((u) => u.startsWith("condição"))).toBe(true);
+  });
+
+  it("recusa rodar dentro do runner", async () => {
+    const { openSession } = await import("../src/builder/session.js");
+    const before = { ...process.env };
+    process.env.CANGE_BUILDER_ENABLE = "1";
+    process.env.RUNNER_CARD_ID = "123";
+    try {
+      await expect(openSession()).rejects.toThrow(/runner/);
+    } finally {
+      process.env = before;
+    }
+  });
+
+  it("item que ficou pela metade vira passo de término no plano", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { plan } = await import("../src/builder/engine.js");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "builder-"));
+    const bpPath = path.join(dir, "bp.json");
+    const manPath = path.join(dir, "m.json");
+    fs.writeFileSync(bpPath, JSON.stringify(minimal()));
+    fs.writeFileSync(manPath, JSON.stringify({ version: 1, company_id: 500, items: { "fl:pedidos": { id: 77, pending: ["form_id"] } }, done: {}, journal: [] }));
+    const client = { get: async (p: string) => (p === "/flow/my-flows" ? [{ id_flow: 77, name: "Pedidos" }] : p === "/flow" ? { flow_steps: [], form_init: { fields: [] } } : []) } as any;
+    const out = await plan({ companyId: 500, userId: 1, kit: { client } } as any, { blueprintPath: bpPath, manifestPath: manPath, expectCompany: 500 });
+    expect(out.ops.some((o) => o.kind === "item.finish" && o.id === "item.finish:fl:pedidos")).toBe(true);
+    expect(out.ops.some((o) => o.kind === "flow.create")).toBe(false);
+  });
+});

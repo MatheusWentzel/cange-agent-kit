@@ -310,9 +310,10 @@ export async function snapshot(client: CangeClient, options: SnapshotOptions): P
         notes.push(`${where}: condição por usuário específico (de outro ambiente); regra não copiada.`);
         return undefined;
       }
-      if (field === -3 && (input.values?.length || input.value !== undefined)) {
-        notes.push(`${where}: condição por Responsável (usuário de outro ambiente) foi retirada.`);
-        continue;
+      if ((field === -3 || field === -6) && (input.values?.length || input.value !== undefined)) {
+        // Review do Alex (PR 32): retirar só esta condição deixava a regra mais larga (rodaria para todos).
+        notes.push(`${where}: condição por usuário de outro ambiente; regra não copiada.`);
+        return undefined;
       }
       if ((field === -4 || field === -10) && input.values?.length) {
         // Etapa / etapa percorrida: o código da opção é o id da etapa.
@@ -459,6 +460,8 @@ const ID_KEY_ORDER: Array<[RegExp, keyof Symbols]> = [
   [/flow/i, "flow"]
 ];
 const FOREIGN_KEY = /(user|tag|agent|integration|connection|profile|channel|server|template|company|label|team|group)/i;
+/** Chave que guarda segredo de integração: nunca é copiada entre empresas. */
+const SECRET_KEY = /(token|secret|password|senha|authorization|api[_-]?key|bearer|credential|client_secret)/i;
 /** Chave cujo valor é id (e não valor de campo, como `action_fill_field_value`). */
 const ID_KEY = /(^|_)(id|ids|field|fields|step|steps|flow|flows|register|registers|form)$/i;
 
@@ -509,15 +512,34 @@ function convertAutomation(
           .filter(([, v]) => v !== DROP)
       );
     }
+    if (/^action_web_(body|headers?|query|auth)/i.test(keyName) && value !== "" && value !== null && value !== undefined) {
+      unresolved.push(`integração HTTP: ${keyName} copiado vazio (podia ter credencial); reconfigure antes de ligar`);
+      return "";
+    }
+    if (SECRET_KEY.test(keyName) && value !== "" && value !== null && value !== undefined) {
+      // Segredo de integração (token, senha, header de autorização) nunca vai de uma empresa para outra.
+      unresolved.push(`segredo removido em ${keyName}: reconfigure a credencial`);
+      return "";
+    }
     const isIdKey = ID_KEY.test(keyName);
     if (typeof value === "number" || (typeof value === "string" && /^\d+$/.test(value))) {
       const n = Number(value);
       if (n <= 0) return value;
-      const ref = lookupId(keyName, n) ?? (n >= 1000 ? lookupAny(n) : undefined);
-      if (ref) return token(ref, "id", typeof value === "number");
-      if (isIdKey || FOREIGN_KEY.test(keyName)) {
+      // Review do Alex (PR 32): a chave estrangeira (usuário, etiqueta, agente...) decide antes de
+      // qualquer busca, para um id de usuário não virar por coincidência o id de uma etapa.
+      if (FOREIGN_KEY.test(keyName)) {
         unresolved.push(`${keyName}=${value}`);
         return DROP;
+      }
+      if (isIdKey) {
+        const ref = lookupId(keyName, n) ?? (n >= 1000 ? lookupAny(n) : undefined);
+        if (ref) return token(ref, "id", typeof value === "number");
+        unresolved.push(`${keyName}=${value}`);
+        return DROP;
+      }
+      // Chave de valor (ex.: action_fill_field_value): fica literal; se parecer id do conjunto, pede conferência.
+      if (n >= 1000 && (lookupId(keyName, n) ?? lookupAny(n))) {
+        unresolved.push(`${keyName}=${value}: valor igual a um id do conjunto; confira se é id ou valor`);
       }
       return value;
     }
@@ -547,6 +569,23 @@ function convertAutomation(
     .sort((x, y) => (num(x.index) ?? 0) - (num(y.index) ?? 0))
     .map((x) => {
       const rawConfig = parse(x.action_config_fields);
+      if (typeof rawConfig.rest_config === "string" && rawConfig.rest_config.trim().startsWith("{")) {
+        // Review do Alex (PR 32, bloqueante): a chamada HTTP guarda URL, headers e corpo. Header e corpo
+        // podem ter token do ERP do cliente: saem vazios e a automação vira pendência.
+        try {
+          const rc = JSON.parse(rawConfig.rest_config) as Rec;
+          const clear = (list: unknown) => (Array.isArray(list) ? list.map((h) => (isRec(h) ? { ...h, value: "" } : h)) : list);
+          rc.headers = clear(rc.headers);
+          rc.queryParams = clear(rc.queryParams);
+          if ("body" in rc) rc.body = "";
+          if ("auth" in rc) rc.auth = null;
+          rawConfig.rest_config = JSON.stringify(rc);
+          unresolved.push("integração HTTP: copiada sem headers, parâmetros e corpo (podiam ter credencial); reconfigure antes de ligar");
+        } catch {
+          rawConfig.rest_config = "";
+          unresolved.push("integração HTTP: configuração ilegível, copiada vazia; reconfigure antes de ligar");
+        }
+      }
       if (typeof rawConfig.action_filter_schema === "string" && rawConfig.action_filter_schema.trim().startsWith("[")) {
         const filter = convertConditions(rawConfig.action_filter_schema, `${where} automação "${String(a.name)}" (filtro)`);
         if (!filter) unresolved.push("condição: o filtro da ação usa campo de fora do conjunto");
