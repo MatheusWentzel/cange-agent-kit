@@ -497,6 +497,14 @@ function semanticChecks(bp: Blueprint): string[] {
           checkConfig(`${w} ação ${i + 1} (${action.name})`, x.config, [...action.config, ...(ACTION_CONFIG_EXTRA[x.action_id] ?? [])]);
         }
         (x.conditions ?? []).forEach((c, j) => checkCondition(`${w} ação ${i + 1} condição ${j + 1}`, c));
+        if (x.action_id === 47 && !(x.config as Record<string, unknown>).action_link_parent_flow_field_id) {
+          const raw = [(x.config as Record<string, unknown>).action_flow_target_id].flat()[0];
+          const m = typeof raw === "string" ? /^@ref\(((?:f|rf):[^#)]+)#id/.exec(raw) : null;
+          const target = m ? fieldByRef.get(m[1]!) : undefined;
+          if (strict && (!target || target.type !== "COMBO_BOX_FLOW_FIELD")) {
+            errors.push(`${w} ação ${i + 1}: action_flow_target_id é o campo "Meus Fluxos" (COMBO_BOX_FLOW_FIELD) do cartão-pai que recebe os vínculos, ex. ["@ref(f:pedido.init.itens#id)"]`);
+          }
+        }
         const embedded = (x.config as Record<string, unknown>).action_filter_schema;
         if (embedded && typeof embedded === "object" && Array.isArray((embedded as { $conditions?: unknown }).$conditions)) {
           ((embedded as { $conditions: BlueprintCondition[] }).$conditions).forEach((c, j) => {

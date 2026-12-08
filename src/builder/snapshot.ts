@@ -487,6 +487,8 @@ function convertAutomation(
   };
 
   const lookupId = (keyName: string, n: number): string | undefined => {
+    // Ação 47: o alvo é o campo de ligação do cartão-pai (o formato antigo usava o id do fluxo).
+    if (keyName === "action_flow_target_id") return sym.field.get(n) ?? sym.flow.get(n);
     for (const [re, cat] of ID_KEY_ORDER) {
       if (re.test(keyName)) {
         const hit = (sym[cat] as Map<number, string>).get(n);
