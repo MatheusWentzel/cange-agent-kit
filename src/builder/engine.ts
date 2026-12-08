@@ -513,10 +513,29 @@ export async function apply(
   if (!Number.isFinite(input.maxAgeMin) || input.maxAgeMin <= 0) throw new Error("--max-age-min precisa ser um número positivo.");
   const ageMin = (Date.now() - Date.parse(planFile.created_at)) / 60000;
   if (ageMin > input.maxAgeMin) throw new Error(`Plano com ${Math.round(ageMin)} min: gere um novo (limite ${input.maxAgeMin}).`);
+  const lockPath = `${planFile.manifest_path}.lock`;
+  try {
+    fs.writeFileSync(lockPath, String(process.pid), { flag: "wx" });
+  } catch {
+    throw new Error(`Outro apply está rodando neste manifesto (${lockPath}). Se não estiver (ex.: Ctrl+C no meio), apague a trava e tente de novo.`);
+  }
+  process.once("exit", () => fs.rmSync(lockPath, { force: true }));
+  const releaseOnError = <T>(fn: () => T): T => {
+    try {
+      return fn();
+    } catch (e) {
+      fs.rmSync(lockPath, { force: true });
+      throw e;
+    }
+  };
   const bpText = fs.readFileSync(planFile.blueprint_path, "utf8");
-  if (sha(bpText) !== planFile.blueprint_sha) throw new Error("O blueprint mudou depois do plano: gere um novo plano.");
+  releaseOnError(() => {
+    if (sha(bpText) !== planFile.blueprint_sha) throw new Error("O blueprint mudou depois do plano: gere um novo plano.");
+  });
   const { manifest, text: manText } = loadManifest(planFile.manifest_path);
-  if (sha(manText) !== planFile.manifest_sha) throw new Error("O manifesto mudou depois do plano (outro apply rodou?): gere um novo plano.");
+  releaseOnError(() => {
+    if (sha(manText) !== planFile.manifest_sha) throw new Error("O manifesto mudou depois do plano (outro apply rodou?): gere um novo plano.");
+  });
   const bp = validateBlueprint(JSON.parse(bpText)).blueprint;
   manifest.company_id = session.companyId;
   manifest.blueprint = bp.name;
@@ -530,13 +549,7 @@ export async function apply(
     fs.writeFileSync(tmp, JSON.stringify(manifest, null, 1) + "\n");
     fs.renameSync(tmp, planFile.manifest_path);
   };
-  const lockPath = `${planFile.manifest_path}.lock`;
-  try {
-    fs.writeFileSync(lockPath, String(process.pid), { flag: "wx" });
-  } catch {
-    throw new Error(`Outro apply está rodando neste manifesto (${lockPath}). Se não estiver, apague a trava e tente de novo.`);
-  }
-  process.once("exit", () => fs.rmSync(lockPath, { force: true }));
+
   const record = (op: string, ref?: string, id?: number) => manifest.journal.push({ at: new Date().toISOString(), op, ...(ref ? { ref } : {}), ...(id ? { id } : {}) });
   const resolver: RefResolver = {
     id: (ref) => manifest.items[ref]?.id ?? (ref.startsWith("fm:") ? formIdOf(ref) : undefined),

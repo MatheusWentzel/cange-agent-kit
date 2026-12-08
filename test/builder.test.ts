@@ -272,7 +272,9 @@ describe("review do Alex (PR 32)", () => {
   const respCond = JSON.stringify([{ index: 0, selectedField: { id_field: -3, name: "-3", type: "COMBO_BOX_USER_FIELD" }, selectedComparator: "Igual a", value: "", valueOptions: ["76"], nameComponent: "OPTION_FILTER" }]);
   const automations = [
     { id_automation: 1, name: "HTTP", active: "S", trigger_id: 1, trigger_config_fields: JSON.stringify({ trigger_flow_step_id: [String(STEP_A)] }),
-      actions: [{ action_id: 51, index: 1, action_config_fields: JSON.stringify({ rest_config: JSON.stringify({ method: "POST", baseUrl: "https://erp.exemplo/api", headers: [{ key: "Authorization", value: "Bearer segredo123segredo123" }], body: "{\"token\":\"x\"}" }) }) }] },
+      actions: [{ action_id: 51, index: 1, action_config_fields: JSON.stringify({ rest_config: JSON.stringify({ method: "POST", baseUrl: "https://erp.exemplo/api/v1?token=segredo123segredo123", headers: [{ key: "Authorization", value: "Bearer segredo123segredo123" }], body: "{\"token\":\"x\"}" }) }) }] },
+    { id_automation: 4, name: "Spedy", active: "S", trigger_id: 1, trigger_config_fields: JSON.stringify({ trigger_flow_step_id: [String(STEP_A)] }),
+      actions: [{ action_id: 999, index: 1, action_config_fields: JSON.stringify({ action_spedy_invoice_authorization_date_back: "data_x", action_api_token: "abc123" }) }] },
     { id_automation: 2, name: "Usuário", active: "S", trigger_id: 1, trigger_config_fields: JSON.stringify({ trigger_flow_step_id: [String(STEP_A)] }),
       actions: [{ action_id: 7, index: 1, action_config_fields: JSON.stringify({ action_user_id: STEP_B }) }] },
     { id_automation: 3, name: "Responsável", active: "S", trigger_id: 1, trigger_config_fields: JSON.stringify({ trigger_flow_step_id: [String(STEP_A)] }),
@@ -296,9 +298,17 @@ describe("review do Alex (PR 32)", () => {
     expect(JSON.stringify(bp)).not.toMatch(/segredo123/);
     expect(rc.headers[0].value).toBe("");
     expect(rc.body).toBe("");
-    expect(rc.baseUrl).toBe("https://erp.exemplo/api");
+    expect(rc.baseUrl).toBe("https://erp.exemplo");
     expect(http.active).toBe(false);
     expect(http.unresolved?.join(" ")).toMatch(/integração HTTP/);
+  });
+
+  it("campo de retorno com 'authorization' no nome não é tratado como segredo (Spedy); token é", async () => {
+    const { snapshot } = await import("../src/builder/snapshot.js");
+    const bp = await snapshot(fake, { flowIds: [900] });
+    const cfg = bp.flows[0]!.automations.find((a) => a.name === "Spedy")!.actions[0]!.config;
+    expect(cfg.action_spedy_invoice_authorization_date_back).toBe("data_x");
+    expect(cfg.action_api_token).toBe("");
   });
 
   it("id de usuário não vira id de etapa por coincidência", async () => {

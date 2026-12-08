@@ -516,7 +516,7 @@ function convertAutomation(
       unresolved.push(`integração HTTP: ${keyName} copiado vazio (podia ter credencial); reconfigure antes de ligar`);
       return "";
     }
-    if (SECRET_KEY.test(keyName) && value !== "" && value !== null && value !== undefined) {
+    if (SECRET_KEY.test(keyName) && !/(_date|_back|_field|_field_id)$/i.test(keyName) && value !== "" && value !== null && value !== undefined) {
       // Segredo de integração (token, senha, header de autorização) nunca vai de uma empresa para outra.
       unresolved.push(`segredo removido em ${keyName}: reconfigure a credencial`);
       return "";
@@ -575,12 +575,23 @@ function convertAutomation(
         try {
           const rc = JSON.parse(rawConfig.rest_config) as Rec;
           const clear = (list: unknown) => (Array.isArray(list) ? list.map((h) => (isRec(h) ? { ...h, value: "" } : h)) : list);
+          // Re-review do Alex: em webhook a URL é a credencial, e API de ERP leva ?token= na URL.
+          // Fica só a origem (esquema + host); o caminho é refeito por quem reconfigurar.
+          for (const k of ["baseUrl", "url"]) {
+            if (typeof rc[k] === "string" && rc[k]) {
+              try {
+                rc[k] = new URL(String(rc[k])).origin;
+              } catch {
+                rc[k] = "";
+              }
+            }
+          }
           rc.headers = clear(rc.headers);
           rc.queryParams = clear(rc.queryParams);
           if ("body" in rc) rc.body = "";
           if ("auth" in rc) rc.auth = null;
           rawConfig.rest_config = JSON.stringify(rc);
-          unresolved.push("integração HTTP: copiada sem headers, parâmetros e corpo (podiam ter credencial); reconfigure antes de ligar");
+          unresolved.push("integração HTTP: copiada só com a origem da URL, sem caminho, headers, parâmetros e corpo (podiam ter credencial); reconfigure antes de ligar");
         } catch {
           rawConfig.rest_config = "";
           unresolved.push("integração HTTP: configuração ilegível, copiada vazia; reconfigure antes de ligar");
