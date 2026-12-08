@@ -1001,9 +1001,28 @@ async function createAutomation(
     const config = resolveTokens(x.config, resolver) as Rec;
     const embedded = config.action_filter_schema as { $conditions?: BlueprintCondition[] } | undefined;
     if (embedded && typeof embedded === "object" && Array.isArray(embedded.$conditions)) {
+      // Ação 47 (linkChildCardsByFilterSearch no back): `action_flow_target_id` é o CAMPO "Meus Fluxos"
+      // do cartão-pai que recebe os vínculos; o fluxo-filho é o `flow_id` desse campo. Só no formato
+      // antigo (com `action_link_parent_flow_field_id`) ele é o id do fluxo. Achado da Bia, 08/12/2026.
       const target = Number([config.action_flow_target_id].flat()[0]);
-      if (!Number.isInteger(target) || target <= 0) fail(`automação ${a.key}: filtro sem fluxo-alvo (action_flow_target_id)`);
-      config.action_filter_schema = JSON.stringify(await conditionItems(session, target, embedded.$conditions, resolver, structures, "panel"));
+      if (!Number.isInteger(target) || target <= 0) fail(`automação ${a.key}: filtro sem alvo (action_flow_target_id)`);
+      let childFlow: number | undefined;
+      if (config.action_link_parent_flow_field_id !== undefined && config.action_link_parent_flow_field_id !== "") {
+        childFlow = target;
+      } else {
+        const rawTarget = [x.config.action_flow_target_id].flat()[0];
+        const m = typeof rawTarget === "string" ? /^@ref\(((?:f|rf):[^#)]+)#id/.exec(rawTarget) : null;
+        const linkTarget = m ? fieldOf(ctx.bp, m[1]!).link?.target : undefined;
+        if (linkTarget?.startsWith("fl:")) childFlow = resolver.id(linkTarget);
+        if (!childFlow) {
+          // alvo veio como número: acha o campo no fluxo da automação e usa o fluxo dele
+          const parent = await session.kit.client.get<Rec>("/flow", { query: { id_flow: String(idFlow) } });
+          const all = [((parent?.form_init as Rec)?.fields as Rec[]) ?? [], ...(((parent?.flow_steps as Rec[]) ?? []).map((st) => ((st.form as Rec)?.fields as Rec[]) ?? []))].flat();
+          childFlow = num(all.find((f) => num(f.id_field) === target)?.flow_id);
+        }
+      }
+      if (!childFlow) fail(`automação ${a.key}: o alvo ${target} não é um campo "Meus Fluxos" do fluxo da automação`);
+      config.action_filter_schema = JSON.stringify(await conditionItems(session, childFlow, embedded.$conditions, resolver, structures, "panel"));
     }
     actions.push({
       hash: hash(),

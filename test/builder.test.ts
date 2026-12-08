@@ -202,8 +202,9 @@ describe("achados da demo de Compras (Bia, 07/12/2026)", () => {
   });
   it("confere as refs do filtro da ação 47", () => {
     const bp = minimal() as any;
+    bp.flows[0].init_fields.push({ key: "filhos", type: "COMBO_BOX_FLOW_FIELD", title: "Filhos", link: { target: "fl:pedidos", variation: "2" } });
     bp.flows[0].automations = [{ key: "a", name: "A", trigger_id: 1, trigger_config: { trigger_flow_step_id: ["@ref(st:pedidos.novo#id)"] }, actions: [
-      { action_id: 47, config: { action_flow_target_id: ["@ref(fl:pedidos#id)"], action_filter_schema: { $conditions: [{ field: "f:pedidos.init.nao_existe", comparator: "Igual a", value: "1" }] } } }
+      { action_id: 47, config: { action_flow_target_id: ["@ref(f:pedidos.init.filhos#id)"], action_filter_schema: { $conditions: [{ field: "f:pedidos.init.nao_existe", comparator: "Igual a", value: "1" }] } } }
     ] }];
     expect(validateBlueprint(bp).errors.join("\n")).toMatch(/nao_existe/);
   });
@@ -240,8 +241,11 @@ describe("condição dinâmica do filtro (valor do cartão-pai)", () => {
   const withFilter = (cond: Record<string, unknown>) => {
     const bp = minimal() as any;
     bp.flows[0].init_fields.push({ key: "cod", type: "TEXT_SHORT_FIELD", title: "Código" });
+    bp.registers.push({ key: "aux", name: "Aux", fields: [{ key: "n", type: "TEXT_SHORT_FIELD", title: "N" }] });
+    bp.flows.push({ key: "filhos", name: "Filhos", steps: [{ key: "a", name: "A", icon: "FaInbox", color: "#111111" }] });
+    bp.flows[0].init_fields.push({ key: "itens", type: "COMBO_BOX_FLOW_FIELD", title: "Itens", link: { target: "fl:filhos", variation: "2", multiple: true } });
     bp.flows[0].automations = [{ key: "a", name: "A", trigger_id: 1, trigger_config: { trigger_flow_step_id: ["@ref(st:pedidos.novo#id)"] }, actions: [
-      { action_id: 47, config: { action_flow_target_id: ["@ref(fl:pedidos#id)"], action_filter_schema: { $conditions: [cond] } } }
+      { action_id: 47, config: { action_flow_target_id: ["@ref(f:pedidos.init.itens#id)"], action_filter_schema: { $conditions: [cond] } } }
     ] }];
     return validateBlueprint(bp).errors.join("\n");
   };
@@ -352,5 +356,16 @@ describe("review do Alex (PR 32)", () => {
     const out = await plan({ companyId: 500, userId: 1, kit: { client } } as any, { blueprintPath: bpPath, manifestPath: manPath, expectCompany: 500 });
     expect(out.ops.some((o) => o.kind === "item.finish" && o.id === "item.finish:fl:pedidos")).toBe(true);
     expect(out.ops.some((o) => o.kind === "flow.create")).toBe(false);
+  });
+});
+
+
+describe("ação 47: alvo é o campo Meus Fluxos (achado da Bia, 08/12/2026)", () => {
+  it("recusa id de fluxo no action_flow_target_id", () => {
+    const bp = minimal() as any;
+    bp.flows[0].automations = [{ key: "a", name: "A", trigger_id: 1, trigger_config: { trigger_flow_step_id: ["@ref(st:pedidos.novo#id)"] }, actions: [
+      { action_id: 47, config: { action_flow_target_id: ["@ref(fl:pedidos#id)"], action_filter_schema: { $conditions: [{ field: -4, comparator: "Igual a", values: [{ code: "@ref(st:pedidos.novo#id)" }] }] } } }
+    ] }];
+    expect(validateBlueprint(bp).errors.join("\n")).toMatch(/campo "Meus Fluxos"/);
   });
 });
