@@ -58,6 +58,8 @@ Este projeto existe para ser a camada segura entre agentes e a API do Cange.
     no campo convertido (`--field-ids` devolve o valor original, para reescrever);
   - `card list`: título real e `stepName` em cada cartão;
   - `comment list`: os 15 mais recentes, em markdown (`--limit <n>` traz mais; `total` diz quantos existem);
+  - `card emails`: os 10 e-mails mais recentes do cartão sem o corpo (`--email-id` traz o texto inteiro de um);
+    checklists do cartão vêm em `card read` (`checklists`);
   - `map`: campos sem o hash `name` (o `values` aceita o id numérico do campo como chave em card create,
     update-values, move, add-child (também no `linkField`) e register create/update; o kit traduz para o hash
     antes de gravar e id inexistente falha sem gravar nada; `map --full` mostra o hash).

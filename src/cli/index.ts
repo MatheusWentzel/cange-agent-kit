@@ -39,6 +39,7 @@ import { registerCardCommentListCommand } from "./commands/card-comment-list.js"
 import { registerCardCreateCommand } from "./commands/card-create.js";
 import { registerCardGetCommand } from "./commands/card-get.js";
 import { registerCardReadCommand } from "./commands/card-read.js";
+import { registerCardEmailsCommand } from "./commands/card-emails.js";
 import { registerCardMoveCommand } from "./commands/card-move.js";
 import { registerCardMoveStepCommand } from "./commands/card-move-step.js";
 import { registerCardMoveStepWithValuesCommand } from "./commands/card-move-step-with-values.js";
@@ -135,6 +136,7 @@ export function createProgram(): Command {
   const cardCommand = program.command("card").description("Operações de card");
   registerCardGetCommand(cardCommand);
   registerCardReadCommand(cardCommand);
+  registerCardEmailsCommand(cardCommand);
   registerCardsListCommand(cardCommand);
   registerCardCreateCommand(cardCommand);
   registerCardUpdateCommand(cardCommand);
