@@ -6,6 +6,7 @@ import {
   validateValueByFieldType,
   type OptionDescriptor
 } from "./fieldTypeGuards.js";
+import { encodeCheckListValue, type CheckListMode, type CheckListStats } from "./checkListField.js";
 import { isEmptyForField, isRequiredOnScreen } from "./requiredFields.js";
 import { docTypeOf, hasScreenFormat, screenFormattedValue } from "./screenFormat.js";
 
@@ -88,6 +89,17 @@ export interface ResolverLookups {
    * e move de cartão), o campo de anexo é recusado e o erro aponta para o `attachment link-field`.
    */
   acceptAttachmentIds?: boolean;
+  /**
+   * Card 1608269: o valor ATUAL do campo checklist (CHECK_LIST_FIELD) no formulário, para mesclar
+   * a entrada com o que o campo já tem (o back troca a lista inteira; sem a mescla, regravar
+   * desmarcaria o que o revisor marcou). Chamada só quando o comando tem campo checklist, logo
+   * antes de gravar. Sem a função (ex.: `card create`), o kit só monta o formato da tela.
+   */
+  currentCheckList?: (field: NormalizedField, form: FormScope) => Promise<unknown>;
+  /** `merge` (padrão): o que não veio fica. `replace` (--replace-checklist): a lista final é a entrada. */
+  checkListMode?: CheckListMode;
+  /** Contagens da mescla de cada campo checklist (vão no envelope e no summary). */
+  onCheckList?: (field: NormalizedField, form: FormScope, stats: CheckListStats) => void;
 }
 
 /** Erro de `eu` fora de conversa (rotina, automação ou terminal). */
@@ -458,6 +470,7 @@ export function describeExpected(field: NormalizedField): string {
   if (REGISTER_TYPES.has(type)) return "cadastro: id ou nome da entrada";
   if (FLOW_LINK_TYPES.has(type)) return "cartão: id";
   if (BOOLEAN_TYPES.has(type)) return "sim ou não";
+  if (type === "CHECK_LIST_FIELD") return 'checklist: lista de pendências ["Item 1","Item 2"]';
   if (type === "MAIL_FIELD" || type === "EMAIL_FIELD") return "e-mail";
   if (type === "DOC_FIELD") {
     // R4-P2: o tipo do documento pela variation (a tela recusa CNPJ em campo de CPF).
@@ -680,10 +693,34 @@ function parseAttachmentIdList(raw: unknown): Coerced {
 export async function coerceFieldValue(
   field: NormalizedField,
   raw: unknown,
-  lookups?: ResolverLookups
+  lookups?: ResolverLookups,
+  form?: FormScope
 ): Promise<Coerced> {
   if (isEmptyValue(raw)) return { ok: true, value: raw };
   const type = normalizeFieldType(field.type);
+
+  // Card 1608269: campo checklist do formulário. Lista de textos ou de {description, checked?}
+  // vira o formato da tela, mesclada com o que o campo já tem (pela descrição); o formato da
+  // tela (ou as linhas gravadas) passa como está.
+  if (type === "CHECK_LIST_FIELD") {
+    const mode = lookups?.checkListMode ?? "merge";
+    let base: unknown;
+    const hasBase = lookups?.currentCheckList !== undefined && form !== undefined;
+    if (hasBase) {
+      try {
+        base = await lookups!.currentCheckList!(field, form!);
+      } catch (error) {
+        return {
+          ok: false,
+          error: `não deu para ler a lista atual do campo antes de gravar (${error instanceof Error ? error.message : String(error)}); nada foi gravado`
+        };
+      }
+    }
+    const encoded = encodeCheckListValue(raw, { base, hasBase, mode });
+    if (!encoded.ok) return encoded;
+    if (form && lookups?.onCheckList) lookups.onCheckList(field, form, encoded.value.stats);
+    return { ok: true, value: encoded.value.value };
+  }
 
   // C2 (onda 1): o campo de anexo guarda a LISTA de arquivos e o `PUT /form/answer` troca
   // a lista inteira (um `--set` apagava os arquivos que já estavam lá). Arquivo em campo
@@ -960,7 +997,7 @@ export async function resolveFieldValues(input: {
     }
     seenFields.set(field.name, key);
 
-    const coerced = await coerceFieldValue(field, raw, input.lookups);
+    const coerced = await coerceFieldValue(field, raw, input.lookups, form);
     if (!coerced.ok) {
       issues.push({
         kind: "invalid_value",

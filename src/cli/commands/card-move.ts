@@ -3,6 +3,14 @@ import type { Command } from "commander";
 import { CangeCliUsageError, CangeError, CangeValidationError } from "../../client/errors.js";
 import type { CangeAgentKit } from "../../index.js";
 import { valuesOf, type FormScope, type ValueIssue } from "../../utils/valueResolver.js";
+import {
+  REPLACE_CHECKLIST_FLAG,
+  REPLACE_CHECKLIST_HELP,
+  checkListInfo,
+  checkListModeOf,
+  checkListSummary,
+  createCheckListBase
+} from "../checklist-base.js";
 import { annotateCommand } from "../command-metadata.js";
 import { createCommandAction, withExitCode } from "../context.js";
 import { EXIT_CODES } from "../exit-codes.js";
@@ -64,6 +72,7 @@ export interface MoveInlineOptions extends InlineValueOptions {
   dryRun?: boolean;
   validateFields?: boolean;
   failOnDataLoss?: boolean;
+  replaceChecklist?: boolean;
 }
 
 interface PlannedCall {
@@ -89,6 +98,7 @@ export function registerCardMoveCommand(cardCommand: Command): void {
       "Aceito sem efeito: os obrigatórios da etapa atual são sempre exigidos ao mover"
     )
     .option("--fail-on-data-loss", "Bloqueia se algum campo preenchido da etapa atual não puder ser reenviado")
+    .option(REPLACE_CHECKLIST_FLAG, REPLACE_CHECKLIST_HELP)
     .option("--dry-run", "Mostra as chamadas resolvidas e a validação, sem gravar (exit 2 se inválido)")
     .action(
       createCommandAction(async ({ kit, ensureAuth }, options: MoveInlineOptions) =>
@@ -99,9 +109,9 @@ export function registerCardMoveCommand(cardCommand: Command): void {
   annotateCommand(command, {
     mutates: true,
     envelope:
-      "{ ok, cardId, flowId, fromStepId, toStepId, written[], kept, keptFrom?, autocompleted?, summary, warning? }. --dry-run: { dryRun, executed:false, calls[{call, action, form, payload}], kept, keptFrom, autocompleted?, validation }. keptFrom: rascunho (pré-resposta da etapa, o que a tela mostra) | ultima-passagem | vazio (a tela abre o formulário vazio) | cartao (back sem a rota). autocompleted: campos vazios que o autocompletar da tela preenche (o mover leva o valor)",
+      "{ ok, cardId, flowId, fromStepId, toStepId, written[], kept, keptFrom?, autocompleted?, checkList?, summary, warning? }. --dry-run: { dryRun, executed:false, calls[{call, action, form, payload}], kept, keptFrom, autocompleted?, validation }. keptFrom: rascunho (pré-resposta da etapa, o que a tela mostra) | ultima-passagem | vazio (a tela abre o formulário vazio) | cartao (back sem a rota). autocompleted: campos vazios que o autocompletar da tela preenche (o mover leva o valor)",
     fieldsLocation:
-      "Origem = etapa atual do cartão. Mover exige os obrigatórios da etapa atual (faltou = exit 2 com o comando pronto); peça ao usuário o que não estiver no pedido. Campo pelo título, id ou hash, de qualquer um dos 3 formulários (etapa atual, destino, inicial). Mesma etapa = use card update-values.",
+      "Origem = etapa atual do cartão. Mover exige os obrigatórios da etapa atual (faltou = exit 2 com o comando pronto); peça ao usuário o que não estiver no pedido. Campo pelo título, id ou hash, de qualquer um dos 3 formulários (etapa atual, destino, inicial). Mesma etapa = use card update-values. Campo checklist no --set: lista de textos, mesclada pela descrição com o que o campo tem (marcado continua marcado); --replace-checklist troca a lista.",
     example: 'card move --card-id 1234 --to "Agendamento" --set "Data da ligação=06/10/2026" --set "Valor do Negócio=2.500,00"'
   });
 }
@@ -146,11 +156,13 @@ export async function runInlineMove(
   }
   const outOfScope = otherStepScopes(ctx, new Set(forms.map((form) => form.formId)));
 
+  // Card 1608269: checklist do --set mescla com o que o campo tem (a origem: o que a tela mostra).
+  const checkList = createCheckListBase(kit, { cardId, flowId, cardRaw: card.raw, mode: checkListModeOf(options) });
   const { resolved, issues } = await resolveLayers({
     layers: [inline],
     forms,
     outOfScope,
-    lookups: createWriteLookups(kit, auth)
+    lookups: { ...createWriteLookups(kit, auth), ...checkList.lookups }
   });
 
   // Campos que o cartão já tem na etapa atual: reenviados no mover (a tela faz igual).
@@ -266,6 +278,7 @@ export async function runInlineMove(
         ...(resent ? { keptFrom: resent.source } : {}),
         ...autoInfo,
         ...formatted,
+        ...checkListInfo(checkList),
         validation,
         ...(warning ? { warning } : {})
       },
@@ -313,9 +326,11 @@ export async function runInlineMove(
     ...(resent && kept > 0 ? { keptFrom: resent.source } : {}),
     ...autoInfo,
     ...formatted,
+    ...checkListInfo(checkList),
     summary:
       `Cartão ${cardId} movido de ${fromStep.name ?? fromStep.id} para ${toStep.name ?? toStep.id}` +
-      (written.length > 0 ? `; gravou ${fieldTitles(resolved)}.` : "."),
+      (written.length > 0 ? `; gravou ${fieldTitles(resolved)}.` : ".") +
+      checkListSummary(checkList),
     ...(warning ? { warning } : {})
   };
 }
