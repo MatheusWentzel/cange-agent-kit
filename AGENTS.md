@@ -60,6 +60,12 @@ Este projeto existe para ser a camada segura entre agentes e a API do Cange.
   - `comment list`: os 15 mais recentes, em markdown (`--limit <n>` traz mais; `total` diz quantos existem);
   - `card emails`: os 10 e-mails mais recentes do cartão sem o corpo (`--email-id` traz o texto inteiro de um);
     checklists do cartão vêm em `card read` (`checklists`);
+  - `card history`: por quais etapas o cartão passou, uma linha por passagem (idas e voltas inclusive), da mais
+    antiga para a mais recente: `passages[{order, step, entered, enteredBy, exited?, exitedBy?, time, days, current?, since?}]`,
+    datas dd/mm/aaaa HH:MM no horário de Brasília, tempo em texto ("3 dias e 4 h") e `days` inteiro; a etapa atual
+    tem `current` e `since`; até 60 passagens (as mais recentes, `warning` avisa o corte); só o nome de quem moveu.
+    Sem movimento: `total: 0` e a nota de sem histórico (diga isso; não calcule tempo pela criação do cartão).
+    Cartão concluído traz `complete`. Lê o cartão antes: quem não lê o cartão recebe o mesmo erro de inexistente;
   - `map`: campos sem o hash `name` (o `values` aceita o id numérico do campo como chave em card create,
     update-values, move, add-child (também no `linkField`) e register create/update; o kit traduz para o hash
     antes de gravar e id inexistente falha sem gravar nada; `map --full` mostra o hash).
@@ -230,7 +236,7 @@ O cartão tem arquivos em dois lugares: os **campos de anexo** (formulário) e o
   `cange://card/<id>`) ou o hash do link (fluxo e cadastro). O kit troca pelo id; o link do cartão também preenche o
   `--flow-id` ausente. Hash sem acesso: erro de uso com o caminho (`cange my-registers` / `cange catalog`).
 - **Sem o fluxo, o kit descobre pelo número do cartão** (desde 06/10/2026): comando de cartão (`card read`, `card get`,
-  `card move`, `card update-values`, `comment create`, `comment list`, `attachment download`) com `--card-id` numérico,
+  `card move`, `card update-values`, `card history`, `card emails`, `comment create`, `comment list`, `attachment download`) com `--card-id` numérico,
   sem `--flow-id` e sem fluxo no ambiente do run, pergunta ao back (`GET /card/locate`, mesmo acesso da leitura) e usa
   o fluxo dele. Com fluxo no ambiente, mas `--card-id` diferente do cartão do run, também consulta (se der 404, usa
   o fluxo do ambiente); `--flow-id` explícito sempre vence. A saída traz `resolved: { flow_id, flow_name, via: "card-locate" }`. Não liste fluxos para achar o
