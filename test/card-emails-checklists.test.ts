@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createProgram } from "../src/cli/index.js";
-import { cardChecklists, summarizeCard, summarizeChecklists } from "../src/contracts/raw-adapters.js";
+import { summarizeCard } from "../src/contracts/raw-adapters.js";
+import { checklistViews, findChecklistItem, readCardChecklists } from "../src/utils/cardChecklists.js";
 import { cardEmailText, emailDirection, summarizeCardEmail } from "../src/contracts/emails.js";
 
 const envBackup = { ...process.env };
@@ -11,35 +12,50 @@ const envBackup = { ...process.env };
  * 03/12/2026). A Cange IA e os agentes de resposta na hora já leem pelo back; o runner lê
  * pelo kit, que não tinha nenhum dos dois.
  */
-describe("checklists no resumo do cartão", () => {
-  it("vem na ordem da tela, com feitos e total; sem checklist, a chave nem aparece", () => {
-    const out = summarizeChecklists([
-      { name: "Docs", index: 1, checklist_items: [{ description: "RG", index: 1, checked: "S" }, { description: "CPF", index: 0, checked: "N" }] },
-      { name: "Antes", index: 0, checklist_items: [] }
+const viewsOf = (checklists: unknown) => checklistViews(readCardChecklists({ id_card: 5, checklists }));
+let nextId = 1;
+const rawItem = (description: string, index: number, checked: "S" | "N", extra: Record<string, unknown> = {}) =>
+  ({ id_check_list_item: nextId++, description, index, checked, ...extra });
+const rawList = (name: string, index: number, items: unknown[]) => ({ id_check_list: nextId++, name, index, checklist_items: items });
+
+describe("checklists do cartão: formato único do card read e do card get", () => {
+  it("vem na ordem da tela, com feitos, total e pendentes; sem checklist, lista vazia", () => {
+    const out = viewsOf([
+      rawList("Docs", 1, [rawItem("RG", 1, "S", { user_id_last_check: 76 }), rawItem("CPF", 0, "N")]),
+      rawList(" ", 0, [])
     ]);
-    expect(out).toEqual({
-      checklists: [
-        { name: "Antes", done: 0, total: 0, items: [] },
-        { name: "Docs", done: 1, total: 2, items: [{ item: "CPF", done: false }, { item: "RG", done: true }] }
-      ]
-    });
-    expect(summarizeChecklists([])).toEqual({});
-    expect(summarizeChecklists(undefined)).toEqual({});
+    expect(out).toEqual([
+      { id: expect.any(Number), name: "Checklist", done: 0, total: 0, pending: 0, items: [] },
+      {
+        id: expect.any(Number), name: "Docs", done: 1, total: 2, pending: 1,
+        items: [
+          { id: expect.any(Number), description: "CPF", checked: false, checkedBy: null },
+          { id: expect.any(Number), description: "RG", checked: true, checkedBy: { id: 76 } }
+        ]
+      }
+    ]);
+    expect(viewsOf([])).toEqual([]);
+    expect(viewsOf(undefined)).toEqual([]);
   });
 
   it("checklists só no card read/get: o resumo das listagens (my-tasks) não leva", () => {
-    const raw = { id_card: 5, flow_id: 9, checklists: [{ name: "C", index: 0, checklist_items: [{ description: "a", index: 0, checked: "S" }] }] };
+    const raw = { id_card: 5, flow_id: 9, checklists: [rawList("C", 0, [rawItem("a", 0, "S")])] };
     expect(summarizeCard(raw).checklists).toBeUndefined();
-    expect(cardChecklists(raw)).toEqual({ checklists: [{ name: "C", done: 1, total: 1, items: [{ item: "a", done: true }] }] });
+    expect(checklistViews(readCardChecklists(raw))).toMatchObject([{ name: "C", done: 1, total: 1, pending: 0, items: [{ description: "a", checked: true }] }]);
   });
 
-  it("corta em 60 itens no total, mas conta todos", () => {
-    const items = Array.from({ length: 70 }, (_, i) => ({ description: `i${i}`, index: i, checked: i < 10 ? "S" : "N" }));
-    const out = summarizeChecklists([{ name: "Grande", index: 0, checklist_items: items }]);
-    expect(out.checklists?.[0]?.items).toHaveLength(60);
-    expect(out.checklists?.[0]?.total).toBe(70);
-    expect(out.checklists?.[0]?.done).toBe(10);
-    expect(out.checklists?.[0]?.truncated).toBe(true);
+  it("corta em 60 itens no total (somando os checklists), mas conta todos", () => {
+    const items = Array.from({ length: 70 }, (_, i) => rawItem(`i${i}`, i, i < 10 ? "S" : "N"));
+    const out = viewsOf([rawList("Grande", 0, items), rawList("Depois", 1, [rawItem("z", 0, "N")])]);
+    expect(out[0]?.items).toHaveLength(60);
+    expect(out[0]).toMatchObject({ total: 70, done: 10, pending: 60, truncated: true });
+    expect(out[1]).toMatchObject({ items: [], total: 1, done: 0, pending: 1, truncated: true });
+    expect(viewsOf([rawList("Exato", 0, items.slice(0, 60))])[0]).not.toHaveProperty("truncated");
+  });
+
+  it("o teto é só da saída: o item 65 é achado pelo card checklist check", () => {
+    const raw = { id_card: 5, checklists: [rawList("Grande", 0, Array.from({ length: 70 }, (_, i) => rawItem(`i${i}`, i, "N")))] };
+    expect(findChecklistItem(readCardChecklists(raw), "i65")).toMatchObject({ kind: "found", item: { description: "i65" } });
   });
 });
 
@@ -70,6 +86,7 @@ describe("card emails (CLI)", () => {
   const stdout: string[] = [];
   let cardStatus = 200;
   let detailCardId: number | null = 1441032;
+  let checklists: unknown[] = [];
 
   beforeEach(() => {
     process.env.CANGE_ACCESS_TOKEN = "token";
@@ -77,6 +94,7 @@ describe("card emails (CLI)", () => {
     stdout.length = 0;
     cardStatus = 200;
     detailCardId = 1441032;
+    checklists = [];
     vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
       stdout.push(String(chunk));
       return true;
@@ -87,7 +105,7 @@ describe("card emails (CLI)", () => {
       calls.push(url);
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
       if (url.pathname === "/card/") {
-        return cardStatus === 200 ? json({ id_card: 1441032, flow_id: 25299, form_answers: [] }) : json({ message: "Não encontrado" }, cardStatus);
+        return cardStatus === 200 ? json({ id_card: 1441032, flow_id: 25299, form_answers: [], checklists }) : json({ message: "Não encontrado" }, cardStatus);
       }
       if (url.pathname === "/card/locate") {
         return json({ id_card: 1441032, flow_id: 25299, flow_name: "Entrada" });
@@ -120,6 +138,28 @@ describe("card emails (CLI)", () => {
     expect(calls[1]!.searchParams.get("pageSize")).toBe("10");
     expect(out.shown).toBe(1);
     expect((out.emails as Array<Record<string, unknown>>)[0]).toMatchObject({ emailId: 7, direction: "enviado", subject: "Oi" });
+  });
+
+  it("card get e card read (cartão e lote) devolvem o mesmo `checklists`", async () => {
+    checklists = [rawList("Docs", 0, [rawItem("RG", 0, "S", { user_id_last_check: 76 }), rawItem("CPF", 1, "N")])];
+    const run = async (args: string[]) => {
+      stdout.length = 0;
+      return (await cli(args)) as Record<string, any>;
+    };
+    const get = await run(["card", "get", "--card-id", "1441032", "--flow-id", "25299"]);
+    const read = await run(["card", "read", "--card-id", "1441032", "--flow-id", "25299"]);
+    const batch = await run(["card", "read", "--card-ids", "1441032", "--flow-id", "25299"]);
+    expect(get.summary.checklists).toMatchObject([
+      { name: "Docs", done: 1, total: 2, pending: 1, items: [{ description: "RG", checked: true, checkedBy: { id: 76 } }, { description: "CPF", checked: false }] }
+    ]);
+    expect(get.summary.checklists[0].items[0].id).toEqual(expect.any(Number));
+    expect(read.checklists).toEqual(get.summary.checklists);
+    expect(batch.cards[0].checklists).toEqual(get.summary.checklists);
+  });
+
+  it("card get sem checklist: a chave nem aparece", async () => {
+    const out = (await cli(["card", "get", "--card-id", "1441032", "--flow-id", "25299"])) as Record<string, any>;
+    expect(out.summary).not.toHaveProperty("checklists");
   });
 
   it("quem não lê o cartão não lê os e-mails dele", async () => {

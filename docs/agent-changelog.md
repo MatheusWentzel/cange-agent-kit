@@ -2,6 +2,43 @@
 
 Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, etc.).
 
+## 2026-12-10
+
+### Formato único de `checklists` no `card read` e no `card get` (cards 1597270 e cange-agent-kit#33)
+
+- `checklists: [{id, name, done, total, pending, items: [{id, description, checked, checkedBy, updatedAt?}], truncated?}]`.
+  **Mudança para quem lia o formato da #33:** `items[].item` virou `description` e `items[].done` virou `checked`
+  (`done`/`total` do checklist ficam). O `id` do item é o que o `card checklist check --item` usa.
+- Teto de 60 itens só na saída, somando os checklists (`truncated` no cortado; `done`/`total`/`pending` contam todos);
+  `card checklist add|check` lê a lista inteira. Listagens (`my-tasks` e afins) seguem sem `checklists`.
+- `card get` faz 1 leitura a mais (nomes de quem marcou) só quando há item marcado.
+
+## 2026-12-07
+
+### `card update-values` na etapa atual grava o rascunho; `card checklist add|check` (card 1597270)
+
+- **Mudança de comportamento:** campo do formulário da **etapa atual** vai para o rascunho da etapa
+  (`POST /form/pre-new-answer`, origin `/Flow/Card-Pre`), como o autosave da tela, levando **só as chaves do comando**
+  (o back apaga e regrava cada chave recebida; mandar o formulário inteiro apagava valor de automação, incidente
+  21/09/2026). Formulário inicial e etapas já percorridas seguem no `PUT /form/answer`. Vale no inline e no `--payload`
+  (o kit passa a ler a etapa atual do cartão no modo payload).
+- **Por quê:** o `PUT /form/answer` sem resposta da etapa cria resposta ENVIADA, e o mover cria outra: o histórico
+  mostrava o cartão "processado duas vezes" (piloto CPA Auxiliadora, pagamento 1596075). Agora: preencher → mover uma vez.
+- Envelope: `draft` (no rascunho), `saved` (resposta), `notApplied` (o back descartou pelo perfil do agente; exit 5).
+  `{ignored: true}` do back (o cartão saiu da etapa) vira erro `STEP_CHANGED` (exit 2). `--dry-run`: `calls[].route`
+  = `rascunho` | `resposta`.
+- `card read` (cartão único) junta o rascunho da etapa atual (`GET /form/pre-answer`, 1 leitura a mais; o rótulo
+  da opção vem das `fields` da resposta): por campo, o rascunho vence a passagem anterior do mesmo formulário; `draft` lista os títulos. No lote
+  (`--card-ids`) só as respostas enviadas, como antes.
+- Comandos novos: `card checklist add` (cria o checklist do cartão ou reaproveita o de mesmo nome; item repetido vai
+  para `skipped`) e `card checklist check` (id, descrição exata ou trecho único; `--uncheck`; item já no estado pedido
+  não grava, para não trocar quem marcou). `card read` ganha `checklists` (sempre no enxuto; no `--full` só quando há).
+- Gate: o back mapeia `POST /form/pre-new-answer` (com `flow_id`), `POST /checklist` e `POST /checklist/item` para
+  "Editar campos" (`card_update`); o runner classifica `card checklist add|check` como `card_update`. **Ordem de
+  subida: back → kit → runner** (kit antes do back = 403 para todo agente que grava campo da etapa atual).
+- Como biblioteca: `saveStepDraft`, `createChecklist`, `addChecklistItem`, `updateChecklistItem` (novos);
+  `updateCardValues` não muda (o MCP segue com o comportamento anterior até optar).
+
 ## 2026-11-24
 
 ### `flow-build conditional` (create, list, update)

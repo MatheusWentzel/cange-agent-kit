@@ -1,4 +1,5 @@
 import type { NormalizedField } from "../schemas/fields.js";
+import type { ChecklistView } from "../utils/cardChecklists.js";
 
 export interface FlowSummary {
   id?: number | string;
@@ -75,19 +76,10 @@ export interface CardSummary {
   archived?: boolean;
   complete?: boolean;
   /**
-   * Checklists do cartão (aba Checklist da tela), na ordem da tela. Sem checklist = ausente.
-   * `done`/`total` contam todos os itens; `items` traz até 60 no total.
+   * Checklists do cartão (aba Checklists da tela), só em `card read`/`card get`: o resumo das
+   * listagens não leva, para `my-tasks` e afins não crescerem. Sem checklist = ausente.
    */
-  checklists?: CardChecklistSummary[];
-}
-
-export interface CardChecklistSummary {
-  name: string;
-  done: number;
-  total: number;
-  items: Array<{ item: string; done: boolean }>;
-  /** Itens cortados pelo teto de 60 (done/total contam todos). */
-  truncated?: boolean;
+  checklists?: ChecklistView[];
 }
 
 export interface FlowViewSortItem {

@@ -68,6 +68,11 @@ let putFailsWith: { status: number; message: string } | undefined;
 /** Respostas do PUT /form/answer em ordem (depois disso, o padrão). */
 let putQueue: Array<{ status: number; body: unknown }> = [];
 let cardResponse: { status: number; body: unknown } | undefined;
+/** Card 1597270: rascunho da etapa (POST /form/pre-new-answer grava, GET /form/pre-answer lê). */
+let draftRows: Array<Record<string, unknown>> = [];
+let draftIgnored = false;
+/** Chaves que o "back" descarta em silêncio (perfil sem escrita no campo). */
+let draftFiltered: string[] = [];
 
 beforeEach(() => {
   process.env.CANGE_ACCESS_TOKEN = "token";
@@ -81,6 +86,9 @@ beforeEach(() => {
   putFailsWith = undefined;
   putQueue = [];
   cardResponse = undefined;
+  draftRows = [];
+  draftIgnored = false;
+  draftFiltered = [];
   process.env.CANGE_BUSY_RETRY_MS = "5";
   vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
     stdout.push(String(chunk));
@@ -107,6 +115,22 @@ beforeEach(() => {
       if (next) return json(next.body, next.status);
       if (putFailsWith) return json({ message: putFailsWith.message }, putFailsWith.status);
       return json({ id_card: 55 });
+    }
+    if (method === "POST" && url.pathname === "/form/pre-new-answer") {
+      if (draftIgnored) return json({ ignored: true, message: "The card is not in the current step that uses this form." });
+      for (const [name, value] of Object.entries((body?.values ?? {}) as Record<string, unknown>)) {
+        if (draftFiltered.includes(name)) continue;
+        const field = FIELDS.find((item) => item.name === name);
+        draftRows = draftRows.filter((row) => (row.field as { name: string }).name !== name);
+        draftRows.push({ field_id: field?.id_field, value: String(value), field: { name, title: field?.title } });
+      }
+      return json({ id_form_answer: 9001, form_id: body?.id_form, flow_step_id: null, origin: body?.origin });
+    }
+    if (method === "GET" && url.pathname === "/form/pre-answer" && draftRows.length > 0) {
+      return json({
+        fields: [],
+        formsAnswers: { id_form_answer: 9001, form_id: 901, flow_step_id: null, origin: "/Flow/Card-Pre", form_answer_fields: draftRows }
+      });
     }
     if (method === "POST" && url.pathname === "/card/v2/move-step") return json({ id_card: 55, flow_step_id: body?.to_step_id });
     if (method === "POST" && url.pathname === "/card-comment") return json({ id_card_comment: 901, card_id: body?.card_id });
@@ -173,18 +197,36 @@ describe("card create em 1 passo", () => {
 });
 
 describe("card update-values em 1 passo", () => {
-  it("--card-id + --set: acha o formulário pelo campo (etapa atual e inicial = 2 PUTs)", async () => {
+  it("--card-id + --set: acha o formulário pelo campo (etapa atual = rascunho, inicial = PUT)", async () => {
     const out = (await run([
       "card", "update-values", "--card-id", "55", "--flow-id", "316",
       "--set", "Horas=12", "--set", "Qualificado=sim", "--set", "Valor estimado=2.500,00"
     ])) as Record<string, unknown>;
 
     expect(process.exitCode ?? 0).toBe(0);
-    const puts = writes();
-    expect(puts.map((put) => put.body?.id_form)).toEqual([901, 900]);
-    expect(puts[0]?.body?.values).toEqual({ h_horas: 12, h_qualif: "1" });
-    expect(puts[1]?.body?.values).toEqual({ h_valor_ini: 2500 });
-    expect(out).toMatchObject({ ok: true, cardId: 55, updated: ["Horas", "Qualificado", "Valor estimado"] });
+    const calls = writes();
+    expect(calls.map((call) => `${call.method} ${call.path} ${String(call.body?.id_form)}`)).toEqual([
+      "POST /form/pre-new-answer 901",
+      "PUT /form/answer 900"
+    ]);
+    expect(calls[0]?.body).toEqual({
+      id_form: 901,
+      origin: "/Flow/Card-Pre",
+      flow_id: 316,
+      card_id: 55,
+      values: { h_horas: 12, h_qualif: "1" }
+    });
+    expect(calls[1]?.body?.values).toEqual({ h_valor_ini: 2500 });
+    expect(out).toMatchObject({
+      ok: true,
+      cardId: 55,
+      updated: ["Horas", "Qualificado", "Valor estimado"],
+      draft: ["Horas", "Qualificado"],
+      saved: ["Valor estimado"]
+    });
+    expect(String(out.summary)).toBe(
+      "Cartão 55: Horas, Qualificado gravado como rascunho da etapa Triagem; vai junto quando mover. Gravou Valor estimado."
+    );
   });
 
   it("fluxo vem do ambiente do run quando falta --flow-id", async () => {
@@ -212,7 +254,7 @@ describe("card update-values em 1 passo", () => {
 
   it("422 do back (campo de outra etapa) é repassado como veio", async () => {
     putFailsWith = { status: 422, message: "O campo Horas é da etapa Triagem" };
-    await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Horas=1"]);
+    await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Valor estimado=1"]);
     expect(process.exitCode).toBe(EXIT_CODES.API);
     expect(errorMessage()).toBe("O campo Horas é da etapa Triagem");
   });
@@ -385,6 +427,7 @@ describe("--set", () => {
 });
 
 describe("contrato do back P1 no PUT /form/answer", () => {
+  // Card 1597270: campo da etapa atual vai para o rascunho; o PUT segue no formulário inicial.
   const backError = (status: number, message: string, complement: Record<string, unknown>) => ({
     status,
     body: { status: "error", message, complement }
@@ -392,7 +435,7 @@ describe("contrato do back P1 no PUT /form/answer", () => {
 
   it("409 STEP_FORM_ANSWER_BUSY: tenta de novo 1 vez e grava", async () => {
     putQueue = [backError(409, "Outra gravação neste cartão está em andamento.", { code: "STEP_FORM_ANSWER_BUSY" })];
-    const out = (await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Horas=1"])) as Record<string, unknown>;
+    const out = (await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Valor estimado=1"])) as Record<string, unknown>;
     expect(process.exitCode ?? 0).toBe(0);
     expect(writes()).toHaveLength(2);
     expect(out).toMatchObject({ ok: true });
@@ -401,7 +444,7 @@ describe("contrato do back P1 no PUT /form/answer", () => {
   it("409 duas vezes: desiste e repassa a mensagem do back", async () => {
     const busy = backError(409, "Outra gravação neste cartão está em andamento.", { code: "STEP_FORM_ANSWER_BUSY" });
     putQueue = [busy, busy];
-    await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Horas=1"]);
+    await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Valor estimado=1"]);
     expect(process.exitCode).toBe(EXIT_CODES.API);
     expect(writes()).toHaveLength(2);
     expect(errorMessage()).toBe("Outra gravação neste cartão está em andamento.");
@@ -435,9 +478,9 @@ describe("contrato do back P1 no PUT /form/answer", () => {
       expected_form_id: 903
     });
     putQueue = [mismatch, mismatch];
-    await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Horas=1"]);
+    await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Valor estimado=1"]);
     expect(process.exitCode).toBe(EXIT_CODES.API);
-    expect(writes().map((write) => write.body?.id_form)).toEqual([901, 903]);
+    expect(writes().map((write) => write.body?.id_form)).toEqual([900, 903]);
     expect(errorMessage()).toBe('O campo "Horas" é da etapa Triagem, não do formulário enviado.');
   });
 
@@ -451,7 +494,7 @@ describe("contrato do back P1 no PUT /form/answer", () => {
         current_step_name: "Agendamento"
       })
     ];
-    await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Horas=1"]);
+    await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Valor estimado=1"]);
     expect(process.exitCode).toBe(EXIT_CODES.API);
     expect(writes()).toHaveLength(1);
     const message = errorMessage();
