@@ -71,6 +71,15 @@ function partsInSaoPaulo(date: Date): WallParts {
 }
 
 /**
+ * Um instante (Date) → hora de parede de Brasília ("aaaa-mm-dd HH:MM"). É o que o histórico
+ * de movimentação (`card history`) usa para as datas de entrada e saída: a API devolve ISO com
+ * Z e a tela mostra no horário de Brasília. Nunca `toISOString` na saída para o agente.
+ */
+export function wallClockOf(date: Date): WallClock {
+  return wallOf(partsInSaoPaulo(date));
+}
+
+/**
  * Vencimento gravado → hora de parede de Brasília. ISO com Z (ou com deslocamento) é
  * convertido; "aaaa-mm-dd HH:MM[:SS]" sem fuso sai como está. Vazio ou ilegível = null.
  */
