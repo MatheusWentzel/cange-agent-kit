@@ -142,6 +142,9 @@ Convenção (também exposta em `manifest.envelopeConvention` e no `--help` de c
   - Lista as **visualizações (views salvas)** do flow com resumo de filtros/colunas/ordenação (usar `.views`; `raw` é pesado).
 - `pnpm cli comment list --flow-id <id> --card-id <id> [--full]`
   - Default é digest: `{ summaries[], total }` com `description` capada em 800 chars (marcador ensina o caminho de volta). `--full` devolve `{raw, summaries[], total}` com o teor COMPLETO (pesado — comentários com transcrição chegam a 100KB+). `--summary-only` é legado (o digest já é o default). `--flow-id` defaulta de `CANGE_CARD_FLOW_ID`; sem ele, o kit descobre o fluxo pelo número do cartão (`GET /card/locate`, saída com `resolved`).
+- `pnpm cli card emails --card-id <id> [--flow-id <id>] [--limit <n>] [--email-id <id>]`
+  - E-mails do cartão, como a aba E-mail da tela: `{ shown, more?, emails[{emailId, direction, from, to, cc?, subject, date, attachments[]}] }`, mais novos primeiro (padrão 10, até 100). `--email-id` devolve o texto inteiro de um (`text`, capado em 6000). Lê o cartão antes (a lista da tela só confere o fluxo): quem não lê o cartão não lê os e-mails. `--flow-id` defaulta de `CANGE_CARD_FLOW_ID`; sem ele, o kit acha o fluxo pelo número do cartão.
+- Checklists do cartão vêm em `card read`/`card get` (`checklists` [{id, name, done, total, pending, items[{id, description, checked, checkedBy, updatedAt?}], truncated?}]; até 60 itens na saída, as contagens são de todos). O `id` do item é o que o `card checklist check --item` usa.
 - `pnpm cli my-registers [--name <search>]`
 
 ### Mutações

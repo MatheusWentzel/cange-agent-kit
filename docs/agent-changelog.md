@@ -2,6 +2,17 @@
 
 Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, etc.).
 
+## 2026-12-10
+
+### Formato único de `checklists` no `card read` e no `card get` (cards 1597270 e cange-agent-kit#33)
+
+- `checklists: [{id, name, done, total, pending, items: [{id, description, checked, checkedBy, updatedAt?}], truncated?}]`.
+  **Mudança para quem lia o formato da #33:** `items[].item` virou `description` e `items[].done` virou `checked`
+  (`done`/`total` do checklist ficam). O `id` do item é o que o `card checklist check --item` usa.
+- Teto de 60 itens só na saída, somando os checklists (`truncated` no cortado; `done`/`total`/`pending` contam todos);
+  `card checklist add|check` lê a lista inteira. Listagens (`my-tasks` e afins) seguem sem `checklists`.
+- `card get` faz 1 leitura a mais (nomes de quem marcou) só quando há item marcado.
+
 ## 2026-12-07
 
 ### `card update-values` na etapa atual grava o rascunho; `card checklist add|check` (card 1597270)

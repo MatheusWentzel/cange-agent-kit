@@ -1,4 +1,5 @@
 import type { NormalizedField } from "../schemas/fields.js";
+import type { ChecklistView } from "../utils/cardChecklists.js";
 
 export interface FlowSummary {
   id?: number | string;
@@ -74,6 +75,11 @@ export interface CardSummary {
   fields?: Record<string, unknown>;
   archived?: boolean;
   complete?: boolean;
+  /**
+   * Checklists do cartão (aba Checklists da tela), só em `card read`/`card get`: o resumo das
+   * listagens não leva, para `my-tasks` e afins não crescerem. Sem checklist = ausente.
+   */
+  checklists?: ChecklistView[];
 }
 
 export interface FlowViewSortItem {
