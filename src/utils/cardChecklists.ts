@@ -1,7 +1,7 @@
 /**
  * Card 1597270: leitura do checklist do cartão a partir do `GET /card/` (o back traz
- * `checklists` + `checklist_items` por padrão). Puro, sem rede: serve ao `card read` e aos
- * comandos `card checklist add|check`.
+ * `checklists` + `checklist_items` por padrão). Puro, sem rede: serve ao `card read`, ao
+ * `card get` e aos comandos `card checklist add|check`.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -37,9 +37,17 @@ export interface ChecklistItemView {
 export interface ChecklistView {
   id: number;
   name: string;
+  /** Marcados, total e pendentes contam TODOS os itens, mesmo os cortados pelo teto. */
+  done: number;
+  total: number;
   pending: number;
   items: ChecklistItemView[];
+  /** Itens cortados pelo teto da saída (`CARD_CHECKLIST_ITEMS_MAX`). */
+  truncated?: true;
 }
+
+/** Teto de itens na SAÍDA (somando todos os checklists). `card checklist add|check` lê tudo. */
+export const CARD_CHECKLIST_ITEMS_MAX = 60;
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -119,24 +127,38 @@ export function checkedByIds(checklists: CardChecklist[]): number[] {
   return [...ids];
 }
 
-/** Visão do `card read`: itens, marcado, quem marcou (nome quando conhecido) e pendentes. */
+/**
+ * Visão do agente, formato único do `card read` e do `card get`: itens, marcado, quem marcou
+ * (nome quando conhecido), feitos/total/pendentes. Até 60 itens no total; o checklist cortado
+ * leva `truncated` (não é "checklist vazio").
+ */
 export function checklistViews(checklists: CardChecklist[], names: ReadonlyMap<number, string> = new Map()): ChecklistView[] {
-  return checklists.map((checklist) => ({
-    id: checklist.id,
-    name: checklist.name,
-    pending: checklist.items.filter((item) => !item.checked).length,
-    items: checklist.items.map((item) => {
-      const by = item.checked && item.userIdLastCheck !== undefined ? item.userIdLastCheck : undefined;
-      const name = by !== undefined ? names.get(by) : undefined;
-      return {
-        id: item.id,
-        description: item.description,
-        checked: item.checked,
-        checkedBy: by === undefined ? null : { id: by, ...(name ? { name } : {}) },
-        ...(item.updatedAt ? { updatedAt: item.updatedAt } : {})
-      };
-    })
-  }));
+  let budget = CARD_CHECKLIST_ITEMS_MAX;
+  return checklists.map((checklist) => {
+    const shown = checklist.items.slice(0, budget);
+    budget -= shown.length;
+    const total = checklist.items.length;
+    const done = checklist.items.filter((item) => item.checked).length;
+    return {
+      id: checklist.id,
+      name: checklist.name.trim() || "Checklist",
+      done,
+      total,
+      pending: total - done,
+      items: shown.map((item) => {
+        const by = item.checked && item.userIdLastCheck !== undefined ? item.userIdLastCheck : undefined;
+        const name = by !== undefined ? names.get(by) : undefined;
+        return {
+          id: item.id,
+          description: item.description,
+          checked: item.checked,
+          checkedBy: by === undefined ? null : { id: by, ...(name ? { name } : {}) },
+          ...(item.updatedAt ? { updatedAt: item.updatedAt } : {})
+        };
+      }),
+      ...(shown.length < total ? { truncated: true as const } : {})
+    };
+  });
 }
 
 export type ItemMatch =

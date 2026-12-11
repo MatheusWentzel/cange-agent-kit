@@ -58,6 +58,8 @@ Este projeto existe para ser a camada segura entre agentes e a API do Cange.
     no campo convertido (`--field-ids` devolve o valor original, para reescrever);
   - `card list`: título real e `stepName` em cada cartão;
   - `comment list`: os 15 mais recentes, em markdown (`--limit <n>` traz mais; `total` diz quantos existem);
+  - `card emails`: os 10 e-mails mais recentes do cartão sem o corpo (`--email-id` traz o texto inteiro de um);
+    checklists do cartão vêm em `card read` e `card get` (`checklists`, formato na seção de checklist);
   - `map`: campos sem o hash `name` (o `values` aceita o id numérico do campo como chave em card create,
     update-values, move, add-child (também no `linkField`) e register create/update; o kit traduz para o hash
     antes de gravar e id inexistente falha sem gravar nada; `map --full` mostra o hash).
@@ -122,8 +124,10 @@ O caminho padrão de toda escrita é UM comando, sem arquivo de rascunho. O `--p
 - Checklist do cartão (aba Checklists, desde 07/12/2026): `cange card checklist add --card-id <id> --name "Pendências da IA"
   --item "<texto>" [--item ...]` (idempotente: mesmo nome reaproveita, item igual é pulado) e
   `cange card checklist check --card-id <id> --item "<id, descrição ou trecho>" [--checklist "<nome>"] [--uncheck]`.
-  `card read` traz `checklists: [{id, name, pending, items: [{id, description, checked, checkedBy}]}]`. Não é o campo
-  `CHECK_LIST_FIELD` de formulário; excluir não é exposto.
+  `card read` e `card get` trazem `checklists: [{id, name, done, total, pending, items: [{id, description, checked,
+  checkedBy, updatedAt?}], truncated?}]` (um formato só; até 60 itens na saída, as contagens são de todos; o
+  `add|check` enxerga a lista inteira; `my-tasks` e listagens não levam). Não é o campo `CHECK_LIST_FIELD` de
+  formulário; excluir não é exposto.
 - Campo checklist do formulário (`CHECK_LIST_FIELD`, desde 08/12/2026, card 1608269): grave a lista simples
   `cange card update-values --card-id <id> --set 'Pendências=["CNPJ divergente","Falta nota"]'` (ou
   `[{"description":"...","checked":true}]` no `--values-json`/`--payload`; `checked` aceita true/false e "S"/"N").
