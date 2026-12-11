@@ -98,7 +98,7 @@ export function checkListSummary(base: CheckListBase): string {
 
 export const REPLACE_CHECKLIST_FLAG = "--replace-checklist";
 export const REPLACE_CHECKLIST_HELP =
-  "Campo checklist: a lista final é exatamente a enviada (o que não veio sai; itens que casam pela descrição mantêm o marcado). Sem a flag, só acrescenta e marca/desmarca";
+  "Campo checklist: troca a lista pela enviada (o que não veio sai; itens que casam pela descrição mantêm o marcado); com [] ou vazio, limpa. Sem a flag, os itens enviados são somados aos que o campo já tem";
 
 export function checkListModeOf(options: { replaceChecklist?: boolean }): CheckListMode {
   return options.replaceChecklist === true ? "replace" : "merge";

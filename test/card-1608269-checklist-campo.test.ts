@@ -167,12 +167,17 @@ describe("encodeCheckListValue", () => {
   it("lista vazia sem --replace-checklist é erro; com a flag, limpa o campo", () => {
     expect(encodeCheckListValue("[]", { base, hasBase: true })).toEqual({
       ok: false,
-      error: "lista vazia não remove itens; use --replace-checklist (com [] limpa o campo)"
+      error: expect.stringMatching(/^lista vazia não remove itens: sem a flag.*somados.*trocar ou limpar.*--replace-checklist$/)
     });
     expect(encodeCheckListValue([], { base, hasBase: true, mode: "replace" })).toMatchObject({
       ok: true,
       value: { value: [], stats: { kept: 0, removed: 1, total: 0 } }
     });
+  });
+
+  it("formato inválido: o erro também diz a regra do --replace-checklist", () => {
+    const out = encodeCheckListValue([{ texto: "A" }], { base, hasBase: true });
+    expect(out.ok ? "" : out.error).toContain("use --replace-checklist");
   });
 
   it("sem base (card create): só codifica", () => {
@@ -462,7 +467,7 @@ describe("card update-values: campo checklist da etapa atual", () => {
     await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--set", "Pendências=[]"]);
     expect(process.exitCode).toBe(EXIT_CODES.USAGE);
     expect(writes()).toEqual([]);
-    expect(stderr.join("")).toContain("lista vazia não remove itens; use --replace-checklist");
+    expect(stderr.join("")).toContain("para trocar ou limpar a lista, use --replace-checklist");
   });
 
   it("--dry-run mostra o valor já mesclado em calls[].values e não grava", async () => {
@@ -500,6 +505,103 @@ describe("card update-values: campo checklist da etapa atual", () => {
     await run(["card", "update-values", "--card-id", "55", "--flow-id", "316", "--values-json", JSON.stringify({ Pendências: lines })]);
     expect(process.exitCode ?? 0).toBe(0);
     expect(writes()[0]!.body!.values.h_pend).toEqual([{ value: "1", label: lines[0], order: "0", checked: "S" }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Vazio: cada forma × cada entrada, com e sem --replace-checklist
+// ---------------------------------------------------------------------------
+
+/** Formas que deixam a lista vazia, como valor JSON (`--values-json` e `--payload`). */
+const EMPTY_JSON: Array<[string, unknown]> = [
+  ["vazio", ""],
+  ["null", null],
+  ["só espaços", "   "],
+  ["[]", []],
+  ["[] em texto", "[]"],
+  ["textos em branco", ["", "  "]],
+  ["descrição em branco", [{ description: " " }]],
+  ["item da tela em branco", [{ value: "1", label: JSON.stringify({ hash: "x", description: "", checked: "N", index: 1 }) }]]
+];
+/** As mesmas, como o texto do `--set`. */
+const EMPTY_SET = ["", "null", '""', "   ", "[]", '["","  "]', '[{"description":""}]'];
+
+describe("campo checklist: entrada vazia não apaga a lista sem --replace-checklist", () => {
+  const BASE = ["--card-id", "55", "--flow-id", "316"];
+  const start = () => {
+    card = baseCard();
+    process.exitCode = undefined;
+    setDraft({ h_pend: [screenItem(HASH_A, "A", "S", 1), screenItem(HASH_B, "B", "S", 2)] });
+  };
+  const payloadFile = async (body: unknown) => {
+    const file = join(dir, "vazio.json");
+    await writeFile(file, JSON.stringify(body));
+    return file;
+  };
+  const updateBody = (value: unknown) => ({ idForm: 901, flowId: 316, cardId: 55, values: { h_pend: value } });
+  const moveBody = (value: unknown) => ({ flowId: 316, cardId: 55, fromStepId: 1, toStepId: 2, idForm: 901, values: { h_pend: value } });
+  const ENTRIES: Array<[string, Array<[string, () => Promise<string[]>]>]> = [
+    ["update-values --set", EMPTY_SET.map((text) => [JSON.stringify(text), async () => ["card", "update-values", ...BASE, "--set", `Pendências=${text}`]])],
+    ["update-values --values-json", EMPTY_JSON.map(([name, value]) => [name, async () => ["card", "update-values", ...BASE, "--values-json", JSON.stringify({ Pendências: value })]])],
+    ["update-values --payload", EMPTY_JSON.map(([name, value]) => [name, async () => ["card", "update-values", "--payload", await payloadFile(updateBody(value))]])],
+    ["move --set", EMPTY_SET.map((text) => [JSON.stringify(text), async () => ["card", "move", ...BASE, "--to", "Aprovação", "--set", `Pendências=${text}`]])],
+    ["move --values-json", EMPTY_JSON.map(([name, value]) => [name, async () => ["card", "move", ...BASE, "--to", "Aprovação", "--values-json", JSON.stringify({ Pendências: value })]])],
+    ["move-step-with-values --payload", EMPTY_JSON.map(([name, value]) => [name, async () => ["card", "move-step-with-values", "--payload", await payloadFile(moveBody(value))]])]
+  ];
+
+  for (const [entry, forms] of ENTRIES) {
+    it.each(forms)(`${entry} %s: recusado (exit 2), nada gravado; com a flag, limpa`, async (_name, args) => {
+      start();
+      await run(await args());
+      expect(process.exitCode).toBe(EXIT_CODES.USAGE);
+      expect(writes()).toEqual([]);
+      expect(stderr.join("")).toContain("lista vazia não remove itens");
+      expect(stderr.join("")).toContain("use --replace-checklist");
+
+      start();
+      const out = await run([...(await args()), "--replace-checklist"]);
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(writes()).toHaveLength(1);
+      expect(writes()[0]!.body!.values.h_pend).toEqual([]);
+      expect(out?.checkList).toEqual({ Pendências: { kept: 0, added: 0, removed: 2, checked: 0, total: 0 } });
+    });
+  }
+
+  it("formulário inicial (PUT): mesma recusa", async () => {
+    writeRows(card.form_answers[0], { h_pend_ini: [screenItem(HASH_A, "Contrato", "S", 1)] });
+    await run(["card", "update-values", "--payload", await payloadFile({ idForm: 900, flowId: 316, cardId: 55, values: { h_pend_ini: "" } })]);
+    expect(process.exitCode).toBe(EXIT_CODES.USAGE);
+    expect(writes()).toEqual([]);
+  });
+
+  it("um item de verdade no meio dos vazios não conta como lista vazia: erro do item, nada gravado", async () => {
+    start();
+    await run(["card", "update-values", ...BASE, "--set", 'Pendências=["C",""]']);
+    expect(process.exitCode).toBe(EXIT_CODES.USAGE);
+    expect(stderr.join("")).toContain("item 2 está vazio");
+    expect(writes()).toEqual([]);
+  });
+
+  it("mover sem tocar no checklist: campo vazio reenviado não é entrada do agente, move normal", async () => {
+    FIELDS.find((field) => field.name === "h_pend")!.formula = undefined;
+    try {
+      setDraft({ h_valor: "10", h_pend: [screenItem(HASH_A, "", "N", 1)] });
+      await run(["card", "move", ...BASE, "--to", "Aprovação", "--set", "Valor conferido=11"]);
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(writes().map((write) => write.path)).toEqual(["/card/v2/move-step"]);
+    } finally {
+      FIELDS.find((field) => field.name === "h_pend")!.formula = "1";
+    }
+  });
+
+  it("campo de outro tipo: vazio segue limpando o campo", async () => {
+    setDraft({ h_valor: "10", h_pend: [screenItem(HASH_A, "A", "S", 1)] });
+    await run(["card", "update-values", ...BASE, "--set", "Valor conferido="]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(writes()[0]!.body!.values).toEqual({ h_valor: "" });
+    await run(["card", "update-values", ...BASE, "--values-json", '{"Valor conferido":null}']);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(writes()).toHaveLength(1);
   });
 });
 

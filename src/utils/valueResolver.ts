@@ -696,8 +696,11 @@ export async function coerceFieldValue(
   lookups?: ResolverLookups,
   form?: FormScope
 ): Promise<Coerced> {
-  if (isEmptyValue(raw)) return { ok: true, value: raw };
   const type = normalizeFieldType(field.type);
+  // Vazio num checklist de cartão que já existe apagaria a lista (com o que o revisor marcou):
+  // segue para o ramo do checklist, que só limpa com --replace-checklist.
+  const hasBase = type === "CHECK_LIST_FIELD" && lookups?.currentCheckList !== undefined && form !== undefined;
+  if (isEmptyValue(raw) && !hasBase) return { ok: true, value: raw };
 
   // Card 1608269: campo checklist do formulário. Lista de textos ou de {description, checked?}
   // vira o formato da tela, mesclada com o que o campo já tem (pela descrição); o formato da
@@ -705,7 +708,6 @@ export async function coerceFieldValue(
   if (type === "CHECK_LIST_FIELD") {
     const mode = lookups?.checkListMode ?? "merge";
     let base: unknown;
-    const hasBase = lookups?.currentCheckList !== undefined && form !== undefined;
     if (hasBase) {
       try {
         base = await lookups!.currentCheckList!(field, form!);

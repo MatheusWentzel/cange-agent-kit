@@ -106,7 +106,7 @@ export function registerCardUpdateValuesCommand(cardCommand: Command): void {
       "notApplied sai com exit 5 (PARTIAL). Cartão que saiu da etapa antes da gravação: erro code STEP_CHANGED. --dry-run: { dryRun, executed:false, calls[{idForm, route: \"rascunho\"|\"resposta\", values}], validation }",
     fieldsLocation:
       "Chave do campo: título, id ou hash. Campos de formulários diferentes (etapa atual e inicial) viram uma gravação por formulário. Etapa atual = rascunho (POST /form/pre-new-answer, só as chaves gravadas); inicial e etapas anteriores = PUT /form/answer. " +
-      'Campo checklist (CHECK_LIST_FIELD): lista de textos --set \'Pendências=["CNPJ divergente","Falta nota"]\' ou [{"description":"...","checked":true}]; o kit mescla pela descrição com o que o campo tem (marcado continua marcado, novo entra no fim, nada sai); --replace-checklist troca a lista (com [] limpa). Texto sem [ = 1 item.',
+      'Campo checklist (CHECK_LIST_FIELD): lista de textos --set \'Pendências=["CNPJ divergente","Falta nota"]\' ou [{"description":"...","checked":true}]; o kit mescla pela descrição com o que o campo tem (marcado continua marcado, novo entra no fim, nada sai); --replace-checklist troca a lista (com [] limpa); vazio sem a flag é recusado. Texto sem [ = 1 item.',
     example:
       'card update-values --card-id 1234 --set "Valor do Negócio=R$ 2.500,00" --set "Data da ligação=06/10/2026"  ·  ' +
       'card update-values --card-id 1234 --set \'Pendências=["CNPJ divergente","Falta nota"]\''

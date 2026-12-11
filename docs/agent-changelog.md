@@ -13,6 +13,14 @@ Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, 
   `card checklist add|check` lê a lista inteira. Listagens (`my-tasks` e afins) seguem sem `checklists`.
 - `card get` faz 1 leitura a mais (nomes de quem marcou) só quando há item marcado.
 
+### Campo checklist vazio não apaga mais a lista (card 1608269)
+
+- `--set "Pendências="`, `null`, `""`, só espaços ou lista só de textos em branco (em `--set`, `--values-json`,
+  `--payload` e `card move`) limpavam o campo sem `--replace-checklist`; agora têm a regra do `[]`:
+  recusados antes de gravar (exit 2). Com a flag, limpam.
+- O erro diz o que usar: sem a flag os itens são somados; `--replace-checklist` troca ou limpa a lista.
+- O reenvio automático do mover (o que a etapa já tem) não muda.
+
 ## 2026-12-08
 
 ### Campo checklist do formulário (`CHECK_LIST_FIELD`) pela lista simples (card 1608269)

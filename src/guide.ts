@@ -179,7 +179,7 @@ export const JOURNEYS: Journey[] = [
     when: "você encontrou pendências que alguém precisa conferir item a item (ex.: revisor antes de aprovar)",
     steps: [
       "Decida pelo processo: veja em `cange step-form` se a etapa tem campo checklist (CHECK_LIST_FIELD). Tem: grave nele; não tem: use o checklist do cartão (passo 3).",
-      "Campo checklist da etapa: cange card update-values --card-id <c> --set 'Pendências=[\"CNPJ divergente\",\"Falta nota\"]' (ou [{\"description\":\"...\",\"checked\":true}]). Regravar não desmarca o que já foi marcado: o kit mescla pela descrição, o novo entra no fim e o que não veio fica; para tirar item, --replace-checklist (a lista final é a enviada). card read mostra o campo como [{description, checked}].",
+      "Campo checklist da etapa: cange card update-values --card-id <c> --set 'Pendências=[\"CNPJ divergente\",\"Falta nota\"]' (ou [{\"description\":\"...\",\"checked\":true}]). Regravar não desmarca o que já foi marcado: o kit mescla pela descrição, o novo entra no fim e o que não veio fica; para trocar ou limpar a lista, --replace-checklist no mesmo comando (a lista final é a enviada; vazio sem a flag é recusado). card read mostra o campo como [{description, checked}].",
       "Checklist do cartão (aba Checklists): cange card checklist add --card-id <c> --name \"Pendências da IA\" --item \"<pendência 1>\" --item \"<pendência 2>\"; card read traz checklists com quem marcou (checkedBy); card checklist check --card-id <c> --item \"<id, descrição ou trecho>\" marca (--uncheck desmarca)."
     ],
     pitfall:

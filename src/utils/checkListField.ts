@@ -330,27 +330,60 @@ export function checkListStatsOf(value: unknown): CheckListStats {
   return { kept: items.length, added: 0, removed: 0, checked, total: items.length };
 }
 
+/** A regra da gravação, no fim dos erros: o agente corrige na 1ª tentativa. */
+export const CHECK_LIST_RULE =
+  "sem a flag, os itens enviados são somados aos que o campo já tem; para trocar ou limpar a lista, use --replace-checklist";
+export const CHECK_LIST_EMPTY_ERROR = `lista vazia não remove itens: ${CHECK_LIST_RULE}`;
+
+/** Item sem pendência escrita: texto em branco, `null`, ou item/linha gravada que a tela descarta. */
+function isBlankItem(item: unknown): boolean {
+  if (item === null) return true;
+  if (typeof item === "string" && item.trim() === "") return true;
+  if (isScreenEntry(item) || storedLineRecord(item) !== undefined) return readCheckListItems([item]).length === 0;
+  const description = asRecord(item)?.description;
+  return typeof description === "string" && description.trim() === "";
+}
+
+/**
+ * A entrada deixa a lista vazia? Vazio, `null` (também como texto no `--set`), só espaços, `[]`
+ * ou lista só de itens em branco.
+ */
+export function isEmptyCheckListInput(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return true;
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    if (text === "" || text === "null" || text === '""' || text === "''") return true;
+    if (!text.startsWith("[")) return false;
+    try {
+      return isEmptyCheckListInput(JSON.parse(text));
+    } catch {
+      return false;
+    }
+  }
+  return Array.isArray(raw) && raw.every(isBlankItem);
+}
+
 /**
  * Valor final do campo a partir da entrada e do valor atual (`base`; undefined = não lido, só
- * codifica). Lista vazia sem `replace` é erro quando há base (não remove nada); com `replace`
- * limpa o campo.
+ * codifica). Entrada vazia sem `replace` é erro quando há base (apagaria o que o revisor
+ * marcou); com `replace` limpa o campo.
  */
 export function encodeCheckListValue(
   raw: unknown,
   options: { base?: unknown; hasBase?: boolean; mode?: CheckListMode } = {}
 ): CheckListOutcome<{ value: ScreenCheckListItem[]; stats: CheckListStats; asIs: boolean }> {
+  const mode = options.mode ?? "merge";
+  if (options.hasBase && isEmptyCheckListInput(raw)) {
+    if (mode === "merge") return { ok: false, error: CHECK_LIST_EMPTY_ERROR };
+    const cleared = mergeCheckList(readCheckListItems(options.base), [], mode);
+    return { ok: true, value: { value: [], stats: cleared.stats, asIs: false } };
+  }
   const parsed = parseCheckListInput(raw);
-  if (!parsed.ok) return parsed;
+  if (!parsed.ok) return options.hasBase && mode === "merge" ? { ok: false, error: `${parsed.error}. Lembre: ${CHECK_LIST_RULE}` } : parsed;
   if (parsed.value.kind === "screen") {
     return { ok: true, value: { value: parsed.value.value, stats: checkListStatsOf(parsed.value.value), asIs: true } };
   }
-  const mode = options.mode ?? "merge";
-  const items = parsed.value.items;
-  if (items.length === 0 && mode === "merge" && options.hasBase) {
-    return { ok: false, error: "lista vazia não remove itens; use --replace-checklist (com [] limpa o campo)" };
-  }
-  const base = readCheckListItems(options.base);
-  const merged = mergeCheckList(base, items, mode);
+  const merged = mergeCheckList(readCheckListItems(options.base), parsed.value.items, mode);
   return { ok: true, value: { value: toScreenCheckList(merged.items), stats: merged.stats, asIs: false } };
 }
 

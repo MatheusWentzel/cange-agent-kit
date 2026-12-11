@@ -50,7 +50,7 @@
   conferir com `card read` (quem marcou em `checklists[].items[].checkedBy`); marcar com `card checklist check`.
 - Etapa com campo checklist (`CHECK_LIST_FIELD`, card 1608269): grave nele, não no checklist do cartão:
   `card update-values --card-id <c> --set 'Pendências=["CNPJ divergente","Falta nota"]'`. Regravar mescla pela
-  descrição (marcado continua marcado, novo no fim, nada sai); `--replace-checklist` troca a lista. Não mande a lista
+  descrição (marcado continua marcado, novo no fim, nada sai); `--replace-checklist` troca ou limpa a lista (vazio sem a flag é recusado). Não mande a lista
   em texto corrido. Releia com `card read` antes de regravar se alguém pode estar marcando (a gravação troca a lista
   inteira; a marcação feita entre a leitura do kit e a gravação se perde).
 
