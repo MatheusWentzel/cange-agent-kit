@@ -175,15 +175,15 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "pendencias_checklist",
-    title: "Deixar pendências como checklist no cartão",
+    title: "Deixar pendências para alguém conferir item a item",
     when: "você encontrou pendências que alguém precisa conferir item a item (ex.: revisor antes de aprovar)",
     steps: [
-      "cange card checklist add --card-id <c> --name \"Pendências da IA\" --item \"<pendência 1>\" --item \"<pendência 2>\" (cria o checklist na aba Checklists do cartão; repetir não duplica checklist nem item, o novo entra no fim).",
-      "cange card read --card-id <c>: checklists traz cada item, se está marcado e quem marcou (checkedBy).",
-      "cange card checklist check --card-id <c> --item \"<id, descrição ou trecho>\" marca um item (--uncheck desmarca)."
+      "Decida pelo processo: veja em `cange step-form` se a etapa tem campo checklist (CHECK_LIST_FIELD). Tem: grave nele; não tem: use o checklist do cartão (passo 3).",
+      "Campo checklist da etapa: cange card update-values --card-id <c> --set 'Pendências=[\"CNPJ divergente\",\"Falta nota\"]' (ou [{\"description\":\"...\",\"checked\":true}]). Regravar não desmarca o que já foi marcado: o kit mescla pela descrição, o novo entra no fim e o que não veio fica; para trocar ou limpar a lista, --replace-checklist no mesmo comando (a lista final é a enviada; vazio sem a flag é recusado). card read mostra o campo como [{description, checked}].",
+      "Checklist do cartão (aba Checklists): cange card checklist add --card-id <c> --name \"Pendências da IA\" --item \"<pendência 1>\" --item \"<pendência 2>\"; card read traz checklists com quem marcou (checkedBy); card checklist check --card-id <c> --item \"<id, descrição ou trecho>\" marca (--uncheck desmarca)."
     ],
     pitfall:
-      "Item curto e objetivo (até 500 caracteres); o detalhe vai num comentário. Item ambíguo no check: use o id que o erro lista. O kit não exclui checklist nem item."
+      "Não mande a lista em texto corrido num campo de texto: cada pendência vira um item (até 500 caracteres; o detalhe vai num comentário). Texto sem [ é UM item. Se alguém pode estar marcando agora, releia com card read antes de regravar (a gravação troca a lista do campo inteira). Item ambíguo no check: use o id que o erro lista. O kit não exclui checklist do cartão."
   },
   {
     id: "achar_estrutura",

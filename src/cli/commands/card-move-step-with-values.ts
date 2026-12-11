@@ -7,6 +7,13 @@ import { moveCardStepWithValuesPayloadSchema } from "../../schemas/cards.js";
 import { dataLossFromCarry, detectDataLoss, type DataLossCheck } from "../../utils/dataLoss.js";
 import { createDryRunResult } from "../../utils/dryRun.js";
 import { getExpectedFormatByFieldType } from "../../utils/fieldTypeGuards.js";
+import {
+  REPLACE_CHECKLIST_FLAG,
+  REPLACE_CHECKLIST_HELP,
+  checkListInfo,
+  checkListModeOf,
+  createCheckListBase
+} from "../checklist-base.js";
 import { annotateCommand } from "../command-metadata.js";
 import { createCommandAction } from "../context.js";
 import { readPayloadFile } from "../helpers.js";
@@ -74,6 +81,7 @@ export function registerCardMoveStepWithValuesCommand(cardCommand: Command): voi
       "--fail-on-data-loss",
       "Bloqueia a mutação se houver campos preenchidos no card ausentes do values."
     )
+    .option(REPLACE_CHECKLIST_FLAG, REPLACE_CHECKLIST_HELP)
     .option("--dry-run", "Exibe payload sem executar a mutação")
     .action(
       createCommandAction(async ({ kit, ensureAuth }, options: CardMoveStepWithValuesOptions) => {
@@ -162,16 +170,23 @@ export function registerCardMoveStepWithValuesCommand(cardCommand: Command): voi
         const init = initScope(ctx, 9);
         if (init) addOther(init.formId, init.label);
 
+        // Card 1608269: checklist do idForm mescla com o que o campo tem (o cartão só é lido se houver).
+        const checkList = createCheckListBase(kit, {
+          cardId: payload.cardId,
+          flowId: payload.flowId,
+          ensureAuth: auth,
+          mode: checkListModeOf(options)
+        });
         const resolution = await resolveLayers({
           layers: [payload.values, inline],
           forms: [target],
           outOfScope: others,
-          lookups: createWriteLookups(kit, auth),
+          lookups: { ...createWriteLookups(kit, auth), ...checkList.lookups },
           passthroughUnknown: options.validateFields !== true
         });
         finalValues = mergedValues(resolution);
         // v9 (h): telefone e documento do payload vão como a tela grava (o rascunho reenviado não é tocado).
-        const formatted = formattedInfo(formattedOf(resolution.resolved));
+        const formatted = { ...formattedInfo(formattedOf(resolution.resolved)), ...checkListInfo(checkList) };
         issues.push(...resolution.issues);
         if (issues.some((issue) => issue.kind === "out_of_scope")) {
           issues.push({

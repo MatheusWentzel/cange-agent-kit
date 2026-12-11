@@ -13,6 +13,40 @@ Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, 
   `card checklist add|check` lê a lista inteira. Listagens (`my-tasks` e afins) seguem sem `checklists`.
 - `card get` faz 1 leitura a mais (nomes de quem marcou) só quando há item marcado.
 
+### Campo checklist vazio não apaga mais a lista (card 1608269)
+
+- `--set "Pendências="`, `null`, `""`, só espaços ou lista só de textos em branco (em `--set`, `--values-json`,
+  `--payload` e `card move`) limpavam o campo sem `--replace-checklist`; agora têm a regra do `[]`:
+  recusados antes de gravar (exit 2). Com a flag, limpam.
+- O erro diz o que usar: sem a flag os itens são somados; `--replace-checklist` troca ou limpa a lista.
+- Objeto solto (`--set 'Pendências={"description":"Novo"}'`) trocava a lista inteira sem a flag; agora é 1 item e mescla.
+  O formato da tela (e as linhas do `--field-ids`) só vale dentro de lista, com a posição e o JSON do item legíveis.
+- Objeto sem `description`, número, booleano, elemento inválido na lista e JSON quebrado: recusados antes de gravar.
+- O reenvio automático do mover (o que a etapa já tem) não muda.
+
+## 2026-12-08
+
+### Campo checklist do formulário (`CHECK_LIST_FIELD`) pela lista simples (card 1608269)
+
+- `--set`, `--values-json` e `--payload` (em `card update-values`, `card move` e `card move-step-with-values`) aceitam no
+  campo checklist uma lista de textos ou de `{description, checked?}`. O kit monta o formato da tela
+  (`[{value, label: JSON({hash, description, checked, index}), order, checked}]`, hash sha1 de 40 hex).
+- **Mescla pela descrição** com o valor atual (o back troca a lista inteira a cada gravação): item existente mantém hash,
+  marcado e posição; novo entra no fim; o que não veio fica; `checked` explícito vence. Base: etapa atual = o que a tela
+  mostra (rascunho ou última passagem, `GET /form/pre-answer`); inicial e etapas anteriores = a resposta confirmada mais
+  recente. Lida só quando o comando tem campo checklist, logo antes de gravar.
+- Flag nova `--replace-checklist`: a lista final é a enviada (o que casa mantém hash e marcado; `[]` limpa). Sem ela,
+  `[]` é erro de validação.
+- Formato da tela e as linhas do `card read --field-ids` passam como estão (sem mescla).
+- Validação (exit 2, nada gravado): item vazio, acima de 500 caracteres, mais de 50 itens, item que não é texto nem
+  `{description}`. Duplicata na entrada: fica a primeira.
+- Envelope: `checkList: {"<campo>": {kept, added, removed, checked, total}}` e frase no `summary`
+  ("Pendências: 1 novo, 3 mantidos, 2 marcados"); `--dry-run` mostra o valor já mesclado.
+- `card read`: campo checklist como `[{description, checked}]` (enxuto e `--full`), na ordem da tela, já com o rascunho;
+  `--field-ids` segue devolvendo as linhas originais (JSON com hash).
+- Limite: marcação feita pelo revisor entre a leitura do kit e a gravação se perde (o mesmo que duas pessoas na tela).
+- Runner: só o pin do kit e `--replace-checklist` entre as flags sem valor do gate.
+
 ## 2026-12-07
 
 ### `card update-values` na etapa atual grava o rascunho; `card checklist add|check` (card 1597270)

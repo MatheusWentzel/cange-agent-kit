@@ -615,6 +615,31 @@ export async function readWrittenFormCarry(
 }
 
 /**
+ * Card 1608269: o que a tela mostra no formulário da ETAPA ATUAL (rascunho ou, sem ele, a última
+ * passagem; a confirmada desta passagem disputa campo a campo, como no mover), sem o
+ * autocompletar e sem resolver referências: é a base da mescla do campo checklist, lida logo
+ * antes de gravar. Mesma fonte do `readOriginCarry`, com só as leituras que o valor precisa.
+ */
+export async function readCurrentFormCarry(
+  kit: CangeAgentKit,
+  cardRaw: unknown,
+  scope: FormScope,
+  cardId: number | string,
+  flowId?: number | string
+): Promise<CarryOverResult> {
+  const pre = await kit.contracts.getPreAnswer({ cardId, formId: scope.formId });
+  const stepEntry = await readPassageStart(kit, cardRaw, pre?.raw, scope, cardId, flowId ?? cardFlowId(cardRaw), stepEntryFromMovements);
+  return readStepCarryOver({
+    cardRaw,
+    preAnswerRaw: pre?.raw,
+    formId: scope.formId,
+    fields: scope.fields,
+    autoComplete: false,
+    ...(stepEntry !== undefined ? { stepEntry } : {})
+  });
+}
+
+/**
  * O que reenviar no formulário que o mover grava fora da etapa atual: só o que a tela
  * mostra nele (rascunho ou última passagem). `vazio` não tem nada; `cartao` (back sem a rota)
  * fica com o detector de perda de sempre, sem reenvio.

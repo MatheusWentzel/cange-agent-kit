@@ -4,6 +4,8 @@
  * `card get` e aos comandos `card checklist add|check`.
  */
 
+import { createHash, randomUUID } from "node:crypto";
+
 export interface CardChecklistItem {
   id: number;
   hash: string;
@@ -63,6 +65,14 @@ function cardRecord(raw: unknown): Record<string, unknown> | undefined {
   if (!root) return undefined;
   if (Array.isArray(root.checklists) || root.id_card !== undefined) return root;
   return asRecord(root.card ?? root.data ?? root.raw);
+}
+
+/**
+ * Identificador do cliente para checklist, item do checklist do cartão e item do campo
+ * checklist (card 1608269): sha1 de 40 hex, como a tela grava. Só a unicidade importa.
+ */
+export function newChecklistHash(seed = ""): string {
+  return createHash("sha1").update(`${seed}:${randomUUID()}:${Date.now()}`).digest("hex");
 }
 
 /** Comparação de nome/descrição: sem diferença de maiúscula e espaços (aparados e colapsados). */

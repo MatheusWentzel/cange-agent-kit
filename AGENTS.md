@@ -128,6 +128,22 @@ O caminho padrão de toda escrita é UM comando, sem arquivo de rascunho. O `--p
   checkedBy, updatedAt?}], truncated?}]` (um formato só; até 60 itens na saída, as contagens são de todos; o
   `add|check` enxerga a lista inteira; `my-tasks` e listagens não levam). Não é o campo `CHECK_LIST_FIELD` de
   formulário; excluir não é exposto.
+- Campo checklist do formulário (`CHECK_LIST_FIELD`, desde 08/12/2026, card 1608269): grave a lista simples
+  `cange card update-values --card-id <id> --set 'Pendências=["CNPJ divergente","Falta nota"]'` (ou
+  `[{"description":"...","checked":true}]` no `--values-json`/`--payload`; `checked` aceita true/false e "S"/"N").
+  O kit monta o formato da tela (hash sha1, `index`, `checked`) e **mescla pela descrição** (sem diferença de maiúscula e
+  espaços; acento conta) com o que o campo tem: item existente mantém hash, marcado e posição; novo entra no fim desmarcado;
+  o que não veio fica. `checked` explícito vence. `--replace-checklist` faz a lista final ser a enviada (com `[]` limpa);
+  sem a flag, entrada vazia (`[]`, vazio, `null`, só espaços, lista só de textos em branco) é erro e nada é gravado. Texto sem `[` é **um** item
+  (não quebra por vírgula), e objeto solto `{description, checked?}` também: os dois mesclam. O que não é lista de itens (objeto
+  sem `description`, número, booleano, elemento inválido, JSON quebrado) é recusado. **Lista** no formato da tela (ou as linhas do
+  `card read --field-ids`) passa como está. Etapa atual = rascunho; inicial e etapas anteriores = resposta (mescla com a
+  confirmada mais recente). Vale igual no `card move --set`. `card read` mostra `[{description, checked}]`; o envelope traz
+  `checkList: {"<campo>": {kept, added, removed, checked, total}}`. Limites: 50 itens por gravação, 500 caracteres por item.
+  **Limite conhecido:** o back troca a lista inteira a cada gravação. O kit lê o valor atual imediatamente antes de gravar,
+  mas se o revisor marcar um item entre essa leitura e a gravação (segundos), a marcação se perde (o mesmo que duas
+  pessoas editando o campo na tela). Se alguém pode estar marcando, releia com `card read` antes de regravar.
+  Descrição editada na tela vira outro item na mescla (o agente reacrescenta a antiga).
 - Mover: `cange card move --card-id <id> --to "<etapa por nome ou id>" [--set "Campo=valor"]`
   (origem = etapa atual do cartão, lida pelo kit; `card move-step-with-values` sem `--payload` faz o mesmo).
   Mover exige os obrigatórios da etapa atual: mande-os no mesmo comando com `--set`; se não estiverem no pedido,

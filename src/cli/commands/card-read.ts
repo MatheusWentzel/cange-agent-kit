@@ -20,6 +20,7 @@ import { FLOW_FROM_CARD_HINT } from "../resource-ref.js";
 import { exitCodeForBatch } from "../exit-codes.js";
 import { cardChecklistViews, checklistUserNames } from "../card-checklists.js";
 import { checkedByIds, checklistViews, readCardChecklists } from "../../utils/cardChecklists.js";
+import { checkListView } from "../../utils/checkListField.js";
 import type { CangeAgentKit } from "../../index.js";
 import { currentStepOf, realDraftOf } from "../step-draft.js";
 
@@ -330,6 +331,8 @@ function buildLeanRead(
   let fieldValues =
     extracted.fieldValues ??
     ((s.fieldValues ?? s.fields ?? {}) as Record<string, unknown>);
+  // Card 1608269: campo checklist sai como [{description, checked}]; --field-ids, o original.
+  if (request?.mode !== "original") fieldValues = withCheckListViews(fieldValues, extracted.checkListIds);
 
   if (requestedFieldIds.length > 0) {
     const filtered: Record<string, unknown> = {};
@@ -403,6 +406,9 @@ function buildAgentRead(
       const value = fieldId in values ? values[fieldId] : null;
       if (requested && request.mode === "original") {
         entry.value = value;
+      } else if (extracted.checkListIds?.has(fieldId)) {
+        // Card 1608269: campo checklist = [{description, checked}] na ordem da tela.
+        entry.value = checkListView(value);
       } else {
         // C4: sem --fields o valor longo é cortado em 600 caracteres; com --fields sai inteiro.
         const readable = readableValue(value, requested ? undefined : cutHint(fieldId, titles[fieldId]));
@@ -576,6 +582,8 @@ interface RegisterLink {
 
 interface ExtractedCard {
   fieldValues?: Record<string, unknown>;
+  /** Card 1608269: campos CHECK_LIST_FIELD (o valor em `fieldValues` são as linhas JSON, na ordem do index). */
+  checkListIds?: Set<string>;
   /** Rodada 5: título de cada campo (do `field` do raw), para a saída enxuta. */
   fieldTitles?: Record<string, string>;
   links?: Record<string, CardLink[]>;
@@ -597,9 +605,12 @@ function extractValuesAndLinks(raw: unknown): ExtractedCard {
   const titlesByField = new Map<string, string>();
   const linksByField = new Map<string, CardLink[]>();
   const registerLinksByField = new Map<string, RegisterLink[]>();
+  /** Checklist: as linhas da resposta mais nova que traz o campo (a lista é trocada inteira a cada gravação). */
+  const checkListByField = new Map<string, { answer: number; rows: Array<{ index: number; value: string }> }>();
 
-  for (const answer of formAnswers) {
+  for (const [answerOrder, answer] of formAnswers.entries()) {
     if (isDeleted(answer)) continue;
+    const answerRank = Number(answer.id_form_answer ?? answer.id ?? 0) || answerOrder;
     for (const answerField of toRecordArray(answer.form_answer_fields)) {
       if (isDeleted(answerField)) continue;
 
@@ -609,6 +620,16 @@ function extractValuesAndLinks(raw: unknown): ExtractedCard {
       const key = String(fieldId);
       const fieldTitle = field ? pickText(field, ["title"]) : undefined;
       if (fieldTitle !== undefined && !titlesByField.has(key)) titlesByField.set(key, fieldTitle);
+
+      if (field && String(field.type ?? "").toUpperCase() === "CHECK_LIST_FIELD") {
+        const line = pickText(answerField, ["value"]) ?? pickText(answerField, ["valueString", "value_string"]);
+        if (line === undefined) continue;
+        const current = checkListByField.get(key);
+        const row = { index: Number(answerField.index ?? 0) || 0, value: line };
+        if (!current || answerRank > current.answer) checkListByField.set(key, { answer: answerRank, rows: [row] });
+        else if (answerRank === current.answer) current.rows.push(row);
+        continue;
+      }
 
       const valueString = pickText(answerField, ["valueString", "value_string"]);
       const rawValue = pickText(answerField, ["value"]);
@@ -643,11 +664,14 @@ function extractValuesAndLinks(raw: unknown): ExtractedCard {
     }
   }
 
-  if (valuesByField.size === 0 && linksByField.size === 0 && registerLinksByField.size === 0) return {};
+  if (valuesByField.size === 0 && linksByField.size === 0 && registerLinksByField.size === 0 && checkListByField.size === 0) return {};
 
   const fieldValues: Record<string, unknown> = {};
   for (const [key, values] of valuesByField) {
     fieldValues[key] = values.length === 1 ? values[0] : values;
+  }
+  for (const [key, { rows }] of checkListByField) {
+    fieldValues[key] = [...rows].sort((a, b) => a.index - b.index).map((row) => row.value);
   }
   const links: Record<string, CardLink[]> = {};
   for (const [key, list] of linksByField) {
@@ -660,10 +684,21 @@ function extractValuesAndLinks(raw: unknown): ExtractedCard {
 
   return {
     fieldValues: Object.keys(fieldValues).length > 0 ? fieldValues : undefined,
+    ...(checkListByField.size > 0 ? { checkListIds: new Set(checkListByField.keys()) } : {}),
     fieldTitles: titlesByField.size > 0 ? Object.fromEntries(titlesByField) : undefined,
     links: Object.keys(links).length > 0 ? links : undefined,
     registerLinks: Object.keys(registerLinks).length > 0 ? registerLinks : undefined
   };
+}
+
+/** Card 1608269: campos checklist como `[{description, checked}]` (os outros como vieram). */
+function withCheckListViews(fieldValues: Record<string, unknown>, ids: Set<string> | undefined): Record<string, unknown> {
+  if (!ids || ids.size === 0) return fieldValues;
+  const out = { ...fieldValues };
+  for (const id of ids) {
+    if (id in out) out[id] = checkListView(out[id]);
+  }
+  return out;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
