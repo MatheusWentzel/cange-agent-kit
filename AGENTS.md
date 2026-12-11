@@ -134,7 +134,9 @@ O caminho padrão de toda escrita é UM comando, sem arquivo de rascunho. O `--p
   O kit monta o formato da tela (hash sha1, `index`, `checked`) e **mescla pela descrição** (sem diferença de maiúscula e
   espaços; acento conta) com o que o campo tem: item existente mantém hash, marcado e posição; novo entra no fim desmarcado;
   o que não veio fica. `checked` explícito vence. `--replace-checklist` faz a lista final ser a enviada (com `[]` limpa);
-  sem a flag, entrada vazia (`[]`, vazio, `null`, só espaços, lista só de textos em branco) é erro e nada é gravado. Texto sem `[` é **um** item (não quebra por vírgula). Valor no formato da tela (ou as linhas do
+  sem a flag, entrada vazia (`[]`, vazio, `null`, só espaços, lista só de textos em branco) é erro e nada é gravado. Texto sem `[` é **um** item
+  (não quebra por vírgula), e objeto solto `{description, checked?}` também: os dois mesclam. O que não é lista de itens (objeto
+  sem `description`, número, booleano, elemento inválido, JSON quebrado) é recusado. **Lista** no formato da tela (ou as linhas do
   `card read --field-ids`) passa como está. Etapa atual = rascunho; inicial e etapas anteriores = resposta (mescla com a
   confirmada mais recente). Vale igual no `card move --set`. `card read` mostra `[{description, checked}]`; o envelope traz
   `checkList: {"<campo>": {kept, added, removed, checked, total}}`. Limites: 50 itens por gravação, 500 caracteres por item.

@@ -19,6 +19,9 @@ Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, 
   `--payload` e `card move`) limpavam o campo sem `--replace-checklist`; agora têm a regra do `[]`:
   recusados antes de gravar (exit 2). Com a flag, limpam.
 - O erro diz o que usar: sem a flag os itens são somados; `--replace-checklist` troca ou limpa a lista.
+- Objeto solto (`--set 'Pendências={"description":"Novo"}'`) trocava a lista inteira sem a flag; agora é 1 item e mescla.
+  O formato da tela (e as linhas do `--field-ids`) só vale dentro de lista, com a posição e o JSON do item legíveis.
+- Objeto sem `description`, número, booleano, elemento inválido na lista e JSON quebrado: recusados antes de gravar.
 - O reenvio automático do mover (o que a etapa já tem) não muda.
 
 ## 2026-12-08

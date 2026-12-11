@@ -74,11 +74,43 @@ function preview(text: string): string {
   return flat.length > 40 ? `${flat.slice(0, 40)}…` : flat;
 }
 
-/** Linha gravada do item (texto JSON com `description`), o que o `--field-ids` devolve. */
+/**
+ * Linha gravada do item (texto JSON com `description` e a identidade que a tela grava, `hash` ou
+ * `index`), o que o `--field-ids` devolve. Sem nenhuma das duas é item escrito por quem manda:
+ * entra na mescla, não troca a lista.
+ */
 function storedLineRecord(item: unknown): Record<string, unknown> | undefined {
   if (typeof item !== "string") return undefined;
   const record = parseJsonRecord(item);
-  return record && "description" in record ? record : undefined;
+  return record && "description" in record && ("hash" in record || "index" in record) ? record : undefined;
+}
+
+/** O item da tela (ou a linha gravada) é legível: a posição é número e o JSON tem a descrição em texto. */
+function isReadableScreenItem(item: unknown): boolean {
+  if (typeof item === "string") return typeof storedLineRecord(item)?.description === "string";
+  const record = item as Record<string, unknown>;
+  return /^\d+$/.test(String(record.value).trim()) && typeof parseJsonRecord(record.label as string)?.description === "string";
+}
+
+const CHECK_LIST_FORMAT = 'mande a lista de pendências: ["Pendência 1","Pendência 2"] (ou [{"description":"...","checked":true}])';
+
+/**
+ * Texto do `--set` → valor: JSON de lista ou de objeto é lido; número e true/false são recusados
+ * (não são pendência); JSON quebrado também; o resto é texto (UM item), como veio.
+ */
+function readText(raw: string): CheckListOutcome<unknown> {
+  const text = raw.trim();
+  if (/^-?\d+([.,]\d+)?$/.test(text) || text === "true" || text === "false") {
+    return { ok: false, error: `${text} não é uma pendência: ${CHECK_LIST_FORMAT}` };
+  }
+  const looksLikeJson = text.startsWith("{") || /^\[\s*(["{[]|$)/.test(text);
+  if (!looksLikeJson && !text.startsWith("[")) return { ok: true, value: raw };
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown };
+  } catch {
+    // "[urgente] Falta nota" é texto; '["A", "B"' e '{description: A}' são JSON quebrado.
+    return looksLikeJson ? { ok: false, error: `o JSON está quebrado: ${CHECK_LIST_FORMAT}` } : { ok: true, value: raw };
+  }
 }
 
 /** Item no formato da tela: `{ value, label }` com `label` em texto. */
@@ -100,35 +132,44 @@ function parseCheckedFlag(value: unknown): CheckedFlag | undefined | null {
 }
 
 /**
- * Entrada do agente → lista de itens ou valor da tela (como está). Texto que não começa com
- * `[` é UM item (pendência tem vírgula; não quebra por `,` nem `;`). Erros dizem o item e o
- * que fazer, em 1 linha.
+ * Entrada do agente → lista de itens ou valor da tela (como está). Texto que não é JSON é UM
+ * item (pendência tem vírgula; não quebra por `,` nem `;`), e objeto solto com `description`
+ * também: os dois entram na mescla. O formato da tela só vale dentro de lista. O que não dá
+ * para ler como lista de itens é recusado, nunca gravado como está. Erros dizem o item e o que
+ * fazer, em 1 linha.
  */
 export function parseCheckListInput(raw: unknown): CheckListOutcome<CheckListInput> {
-  let list: unknown[];
+  let input = raw;
   if (typeof raw === "string") {
-    const text = raw.trim();
-    let parsed: unknown;
-    if (text.startsWith("[")) {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = undefined;
-      }
-    }
-    list = Array.isArray(parsed) ? parsed : [raw];
-  } else if (Array.isArray(raw)) {
-    list = raw;
-  } else if (asRecord(raw)) {
-    list = [raw];
-  } else {
-    return { ok: false, error: 'mande a lista de pendências: ["Pendência 1","Pendência 2"] (ou [{"description":"...","checked":true}])' };
+    const text = readText(raw);
+    if (!text.ok) return text;
+    input = text.value;
   }
+  let list: unknown[];
+  if (Array.isArray(input)) {
+    list = input;
+  } else if (typeof input === "string") {
+    list = [input];
+  } else {
+    const single = asRecord(input);
+    if (typeof single?.description !== "string") return { ok: false, error: CHECK_LIST_FORMAT };
+    // Objeto solto: um item novo ou a marcar (mesmo que traga `hash`), nunca a lista inteira.
+    list = [{ description: single.description, checked: single.checked }];
+  }
+  // Texto com o JSON de um item, dentro da lista, é esse item.
+  list = list.map((item) => {
+    const record = typeof item === "string" && storedLineRecord(item) === undefined ? parseJsonRecord(item) : undefined;
+    return typeof record?.description === "string" ? record : item;
+  });
 
   const screenLike = list.map((item) => isScreenEntry(item) || storedLineRecord(item) !== undefined);
   if (list.length > 0 && screenLike.every(Boolean)) {
     if (list.length > CHECK_LIST_MAX_ITEMS) {
       return { ok: false, error: `${list.length} itens: o limite é ${CHECK_LIST_MAX_ITEMS} por gravação` };
+    }
+    const broken = list.findIndex((item) => !isReadableScreenItem(item));
+    if (broken >= 0) {
+      return { ok: false, error: `item ${broken + 1} (${preview(JSON.stringify(list[broken]))}) não está no formato da tela: ${CHECK_LIST_FORMAT}` };
     }
     return {
       ok: true,
@@ -335,11 +376,11 @@ export const CHECK_LIST_RULE =
   "sem a flag, os itens enviados são somados aos que o campo já tem; para trocar ou limpar a lista, use --replace-checklist";
 export const CHECK_LIST_EMPTY_ERROR = `lista vazia não remove itens: ${CHECK_LIST_RULE}`;
 
-/** Item sem pendência escrita: texto em branco, `null`, ou item/linha gravada que a tela descarta. */
+/** Item sem pendência escrita: texto em branco, `null`, ou item/linha gravada com a descrição em branco. */
 function isBlankItem(item: unknown): boolean {
   if (item === null) return true;
   if (typeof item === "string" && item.trim() === "") return true;
-  if (isScreenEntry(item) || storedLineRecord(item) !== undefined) return readCheckListItems([item]).length === 0;
+  if (isScreenEntry(item) || storedLineRecord(item) !== undefined) return isReadableScreenItem(item) && readCheckListItems([item]).length === 0;
   const description = asRecord(item)?.description;
   return typeof description === "string" && description.trim() === "";
 }
@@ -353,14 +394,14 @@ export function isEmptyCheckListInput(raw: unknown): boolean {
   if (typeof raw === "string") {
     const text = raw.trim();
     if (text === "" || text === "null" || text === '""' || text === "''") return true;
-    if (!text.startsWith("[")) return false;
+    if (!text.startsWith("[") && !text.startsWith("{")) return false;
     try {
       return isEmptyCheckListInput(JSON.parse(text));
     } catch {
       return false;
     }
   }
-  return Array.isArray(raw) && raw.every(isBlankItem);
+  return Array.isArray(raw) ? raw.every(isBlankItem) : asRecord(raw) !== undefined && isBlankItem(raw);
 }
 
 /**

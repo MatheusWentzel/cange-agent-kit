@@ -605,6 +605,107 @@ describe("campo checklist: entrada vazia não apaga a lista sem --replace-checkl
   });
 });
 
+// ---------------------------------------------------------------------------
+// Objeto solto mescla; o que não é lista de itens é recusado (cada entrada)
+// ---------------------------------------------------------------------------
+
+describe("campo checklist: só lista de itens grava, e só o formato da tela em lista troca", () => {
+  const BASE = ["--card-id", "55", "--flow-id", "316"];
+  const file = async (body: unknown) => {
+    const path = join(dir, "familia.json");
+    await writeFile(path, JSON.stringify(body));
+    return path;
+  };
+  const ENTRIES: Array<[string, (value: unknown) => Promise<string[]>]> = [
+    ["update-values --set", async (value) => ["card", "update-values", ...BASE, "--set", `Pendências=${typeof value === "string" ? value : JSON.stringify(value)}`]],
+    ["update-values --values-json", async (value) => ["card", "update-values", ...BASE, "--values-json", JSON.stringify({ Pendências: value })]],
+    ["update-values --payload", async (value) => ["card", "update-values", "--payload", await file({ idForm: 901, flowId: 316, cardId: 55, values: { h_pend: value } })]],
+    ["card move --set", async (value) => ["card", "move", ...BASE, "--to", "Aprovação", "--set", `Pendências=${typeof value === "string" ? value : JSON.stringify(value)}`]],
+    ["move-step-with-values --payload", async (value) => ["card", "move-step-with-values", "--payload", await file({ flowId: 316, cardId: 55, fromStepId: 1, toStepId: 2, idForm: 901, values: { h_pend: value } })]]
+  ];
+  /** Um item só, escrito de vários jeitos: todos mesclam. */
+  const SINGLE: Array<[string, unknown]> = [
+    ["objeto solto", { description: "Novo", checked: true }],
+    ["objeto solto em texto", '{"description":"Novo","checked":"S"}'],
+    ["linha gravada solta, com hash", JSON.stringify({ hash: "f".repeat(40), description: "Novo", checked: "S", index: 1 })],
+    ["JSON do item dentro da lista", ['{"description":"Novo","checked":"S"}']]
+  ];
+  const REFUSED: Array<[string, unknown]> = [
+    ["objeto sem description", { texto: "Novo" }],
+    ["objeto sem description, em texto", '{"texto":"Novo"}'],
+    ["description que não é texto", { description: 5 }],
+    ["item da tela fora de lista", { value: "1", label: line(HASH_A, "Novo", "N", 1) }],
+    ["JSON quebrado de objeto", '{"description":"Novo"'],
+    ["JSON quebrado de lista", '["Novo","Outro"'],
+    ["número", 5],
+    ["booleano", true],
+    ["número no meio", ["Novo", 5, "Outro"]],
+    ["null no meio", ["Novo", null]],
+    ["lista no meio", ["Novo", ["Outro"]]],
+    ["objeto sem description no meio", [{ description: "Novo" }, { texto: "Outro" }]],
+    ["label que não é o JSON do item", [{ value: "1", label: "Novo" }]],
+    ["label ilegível no meio", [{ value: "1", label: line(HASH_A, "A", "S", 1) }, { value: "2", label: '{"x":1}' }]],
+    ["posição que não é número", [{ value: "x", label: line(HASH_A, "A", "S", 1) }]],
+    ["linha gravada com descrição que não é texto", [JSON.stringify({ hash: "x", description: 5, checked: "N", index: 1 })]]
+  ];
+
+  beforeEach(() => {
+    // Tudo marcado: o "exigir todos" não é o que barra o mover.
+    setDraft({ h_pend: [screenItem(HASH_A, "A", "S", 1), screenItem(HASH_B, "B", "S", 2)] });
+  });
+
+  for (const [entry, args] of ENTRIES) {
+    it.each(SINGLE)(`${entry}: %s mescla como 1 item`, async (_name, value) => {
+      const out = await run(await args(value));
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(writes()).toHaveLength(1);
+      const sent = writes()[0]!.body!.values.h_pend;
+      expect(triples(sent).slice(0, 2)).toEqual([["A", "S", HASH_A], ["B", "S", HASH_B]]);
+      expect(triples(sent)[2]!.slice(0, 2)).toEqual(["Novo", "S"]);
+      expect(sent).toHaveLength(3);
+      expect(out?.checkList).toEqual({ Pendências: { kept: 2, added: 1, removed: 0, checked: 3, total: 3 } });
+    });
+
+    it.each(REFUSED)(`${entry}: %s é recusado (exit 2), nada gravado, com ou sem a flag`, async (_name, value) => {
+      for (const flag of [[], ["--replace-checklist"]]) {
+        process.exitCode = undefined;
+        await run([...(await args(value)), ...flag]);
+        expect(process.exitCode).toBe(EXIT_CODES.USAGE);
+        expect(writes()).toEqual([]);
+        expect(stderr.join("")).toContain("Pendências");
+      }
+    });
+
+    it(`${entry}: formato da tela e linhas do --field-ids, em lista, seguem como estão`, async () => {
+      const full = [screenItem(HASH_A, "A", "S", 1), screenItem(HASH_B, "B", "S", 2)];
+      await run(await args(full));
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(triples(writes()[0]!.body!.values.h_pend)).toEqual([["A", "S", HASH_A], ["B", "S", HASH_B]]);
+      card = baseCard();
+      await run(await args(full.map((item) => item.label)));
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(triples(writes()[0]!.body!.values.h_pend)).toEqual([["A", "S", HASH_A], ["B", "S", HASH_B]]);
+    });
+  }
+
+  it("objeto solto que casa com um item só marca/desmarca esse item", async () => {
+    await run(["card", "update-values", ...BASE, "--set", 'Pendências={"description":"B","checked":false}']);
+    expect(triples(writes()[0]!.body!.values.h_pend)).toEqual([["A", "S", HASH_A], ["B", "N", HASH_B]]);
+  });
+
+  it("objeto solto com descrição em branco é lista vazia: recusado sem a flag", async () => {
+    await run(["card", "update-values", ...BASE, "--set", 'Pendências={"description":" "}']);
+    expect(process.exitCode).toBe(EXIT_CODES.USAGE);
+    expect(stderr.join("")).toContain("lista vazia não remove itens");
+    expect(writes()).toEqual([]);
+  });
+
+  it("linha gravada antiga, sem hash (só index), segue aceita como está em lista", () => {
+    const old = JSON.stringify({ description: "A", checked: "S", index: 1 });
+    expect(parseCheckListInput([old])).toMatchObject({ ok: true, value: { kind: "screen" } });
+  });
+});
+
 describe("card move: checklist no --set mescla; exigir todos concluídos bloqueia", () => {
   it("move --set mescla com o rascunho e o mover bloqueia com item desmarcado", async () => {
     setDraft({ h_pend: [screenItem(HASH_A, "A", "S", 1), screenItem(HASH_B, "B", "N", 2)] });
