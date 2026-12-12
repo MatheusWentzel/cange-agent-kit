@@ -24,6 +24,23 @@ Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, 
 - Objeto sem `description`, número, booleano, elemento inválido na lista e JSON quebrado: recusados antes de gravar.
 - O reenvio automático do mover (o que a etapa já tem) não muda.
 
+## 2026-12-09
+
+### `card history` (card #1612243)
+
+- Novo: `cange card history --card-id <id> [--flow-id <id>] [--full]`. Por quais etapas o cartão passou, em ordem, com
+  entrada, saída, quem colocou, quem tirou e o tempo em cada uma (`"3 dias e 4 h"` e `days` inteiro). A etapa atual vem
+  com `current` e `since` ("desde 02/12/2026 14:10, há 7 dias e 2 h").
+- **Por quê:** cartão com poucos campos deixava o agente sem base para responder "por que demorou"; a Cange IA do chat
+  lateral já lia o histórico, o agente que executa não.
+- Uma passagem por linha de `card_movement`: ida e volta (A, B, A) são 3 passagens, nunca somadas. A rota não ordena; o
+  kit ordena por entrada e, no empate, pelo id da linha. Até 60 passagens (as mais recentes), com `total` e `warning`.
+- Datas no horário de Brasília pelo `cardState.ts` (`wallClockOf`, novo export), nunca `toISOString`. Só o nome de quem
+  moveu: e-mail, avatar, cor e id do usuário que a rota traz não saem.
+- Lê o cartão antes (régua do `card emails`). Sem movimento: `total: 0` e "sem histórico de movimentação registrado para
+  este cartão". Cartão concluído leva `complete` no cabeçalho.
+- O contrato `getCardMovements` não mudou; a montagem das passagens é `summarizeCardMovements` (`src/contracts/movements.ts`).
+
 ## 2026-12-08
 
 ### Campo checklist do formulário (`CHECK_LIST_FIELD`) pela lista simples (card 1608269)
