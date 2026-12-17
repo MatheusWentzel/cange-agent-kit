@@ -9,7 +9,9 @@ import {
   mapWithThrottle,
   retryAfterMs
 } from "../../utils/rateLimit.js";
+import type { CangeAgentKit } from "../../index.js";
 import { cardStateOf, dueLabel } from "../../utils/cardState.js";
+import { loadUserEmailDirectory, withEmail, type UserEmailDirectory, type UserRef } from "../../utils/userEmails.js";
 import { dropEmpty, htmlToMarkdown, looksLikeHtml, type OutputProfile } from "../../utils/lean.js";
 import { TRUNCATED_VALUE_MARKER, listFieldTitles, matchFieldsByKey } from "../../utils/valueResolver.js";
 import type { NormalizedField } from "../../schemas/fields.js";
@@ -151,7 +153,7 @@ export function registerCardReadCommand(cardCommand: Command): void {
               }
               try {
                 const result = await kit.contracts.getCard({ flowId, cardId, withRelationObjects: false });
-                return buildLeanRead(result, request, profile);
+                return { read: result } as BatchRead;
               } catch (error) {
                 // Um card com erro não derruba o lote — vira entrada de erro
                 // legível E entra na contagem: lote incompleto sai com exit 5,
@@ -174,13 +176,19 @@ export function registerCardReadCommand(cardCommand: Command): void {
               }
             }
           );
+          // Card 1634130: e-mail dos usuários com UMA leitura de /user/by-company para o lote
+          // inteiro, e só quando algum cartão lido tem responsável ou campo de usuário.
+          const emails = cards.some((card) => isBatchRead(card) && cardHasUsers(card.read.raw))
+            ? await loadEmails(kit)
+            : undefined;
+          const built = cards.map((card) => (isBatchRead(card) ? buildLeanRead(card.read, request, profile, emails) : card));
           const envelope = {
-            count: cards.length,
-            ok: cards.length - errors - notAttempted,
+            count: built.length,
+            ok: built.length - errors - notAttempted,
             errors,
             ...(notAttempted > 0 ? { notAttempted } : {}),
             ...(aborted ? { aborted } : {}),
-            cards: profile === "lean" ? cards.map((card) => dropEmpty(card)) : cards
+            cards: profile === "lean" ? built.map((card) => dropEmpty(card)) : built
           };
           // `errors > 0 ? PARTIAL` mentia quando NADA foi lido (flow errado ⇒
           // 30 falhas com exit 5, que o contrato define como "parte passou").
@@ -199,17 +207,18 @@ export function registerCardReadCommand(cardCommand: Command): void {
           cardId: options.cardId,
           withRelationObjects: false
         });
-        const read = buildLeanRead(result, request, profile);
+        const emails = cardHasUsers(result.raw) ? await loadEmails(kit) : undefined;
+        const read = buildLeanRead(result, request, profile, emails);
         return profile === "lean" ? dropEmpty(read) : read;
       })
     );
 
   annotateCommand(command, {
     envelope:
-      "Enxuto (padrão): { cardId, title, flowId, flowName, stepId, stepName, due (\"27/10/2026 00:00\", hora de Brasília, ou null), completedAt?, responsible ({id, name} ou null), tags ([{id, name}], sem etiqueta = []), archived, complete, checklists? ([{name, done, total, items: [{item, done}]}], só quando o cartão tem checklist), fields: [{id, title, value} | {id, title, cards: [{cardId, label}]} | {id, title, entries: [{entryId, label}]}] } (rich text em markdown; valor acima de 600 caracteres sai cortado com a dica do --fields; --fields \"<título>\" traz só esses campos, inteiros; --field-ids devolve o valor original). " +
-      "Com --full: { cardId, title, flowId, flowName, stepId, stepName, createdAt, archived, complete, fieldValues, links?, registerLinks? } — com --card-ids: { count, ok, errors, notAttempted?, aborted?, cards: [<mesmo shape>; card que falhou vira {cardId, error}] }. Lote parcial sai com exit code 5; lote em que NADA foi lido sai com a categoria do erro (ex.: 4). Em 429 o lote PARA e o restante volta como notAttempted.",
+      "Enxuto (padrão): { cardId, title, flowId, flowName, stepId, stepName, due (\"27/10/2026 00:00\", hora de Brasília, ou null), completedAt?, responsible ({id, name, email} ou null; e-mail ausente quando o usuário não tem, está bloqueado ou é bot), tags ([{id, name}], sem etiqueta = []), archived, complete, checklists? ([{name, done, total, items: [{item, done}]}], só quando o cartão tem checklist), fields: [{id, title, value} | {id, title, cards: [{cardId, label}]} | {id, title, entries: [{entryId, label}]} | {id, title, users: [{id, name, email}]}] } (users = campo de usuário/solicitante, com o e-mail; rich text em markdown; valor acima de 600 caracteres sai cortado com a dica do --fields; --fields \"<título>\" traz só esses campos, inteiros; --field-ids devolve o valor original). " +
+      "Com --full: { cardId, title, flowId, flowName, stepId, stepName, createdAt, archived, complete, fieldValues, links?, registerLinks?, responsible? ({id, name, email}), userLinks? } — com --card-ids: { count, ok, errors, notAttempted?, aborted?, cards: [<mesmo shape>; card que falhou vira {cardId, error}] }. Lote parcial sai com exit code 5; lote em que NADA foi lido sai com a categoria do erro (ex.: 4). Em 429 o lote PARA e o restante volta como notAttempted.",
     fieldsLocation:
-      "fieldValues: chave = field id, valor = texto legível (multi-valor vira array). links: vínculos COMBO_BOX_FLOW_FIELD — [{cardId, label}] (acha os FILHOS de um pai). registerLinks: COMBO_BOX_REGISTER_FIELD — [{entryId, label}] (o entryId pronto p/ usar em campo de register de outro card)",
+      "fieldValues: chave = field id, valor = texto legível (multi-valor vira array). links: vínculos COMBO_BOX_FLOW_FIELD — [{cardId, label}] (acha os FILHOS de um pai). registerLinks: COMBO_BOX_REGISTER_FIELD — [{entryId, label}] (o entryId pronto p/ usar em campo de register de outro card). userLinks: campos de usuário (COMBO_BOX_USER_FIELD/REQUESTER_FIELD) — [{id, name, email}] (fieldValues continua com o nome). Campo E-mail múltiplo recebe vários e-mails separados por \";\"",
     example: 'card read --card-id 1223901 --fields "Valor,Data da ligação"  ·  card read --flow-id 22795 --card-ids 1223901,1223902'
   });
 }
@@ -218,12 +227,13 @@ export function registerCardReadCommand(cardCommand: Command): void {
 function buildLeanRead(
   result: { raw: unknown; summary: unknown },
   request: FieldRequest | undefined,
-  profile: OutputProfile = "full"
+  profile: OutputProfile = "full",
+  emails?: UserEmailDirectory
 ): Record<string, unknown> {
   const s: Record<string, unknown> = { ...(result.summary as Record<string, unknown>), ...cardChecklists(result.raw) };
   const extracted = extractValuesAndLinks(result.raw);
   if (profile === "lean") {
-    return buildAgentRead(s, extracted, request, result.raw);
+    return buildAgentRead(s, extracted, request, result.raw, emails);
   }
   const requestedFieldIds = request?.ids ?? [];
 
@@ -247,6 +257,9 @@ function buildLeanRead(
     fieldValues = capOversizedFieldValues(fieldValues);
   }
 
+  // Card 1634130: só chaves novas, e só quando há o que mostrar (o formato de antes fica igual).
+  const responsible = cardStateOf(result.raw, emails).responsible;
+  const userLinks = userLinksWithEmail(extracted.userLinks, emails);
   return {
     cardId: s.cardId ?? s.id_card,
     title: s.title,
@@ -264,7 +277,9 @@ function buildLeanRead(
       : {}),
     ...(extracted.registerLinks && Object.keys(extracted.registerLinks).length > 0
       ? { registerLinks: extracted.registerLinks }
-      : {})
+      : {}),
+    ...(responsible !== null ? { responsible } : {}),
+    ...(userLinks ? { userLinks } : {})
   };
 }
 
@@ -280,13 +295,15 @@ function buildAgentRead(
   s: Record<string, unknown>,
   extracted: ExtractedCard,
   request: FieldRequest | undefined,
-  raw: unknown
+  raw: unknown,
+  emails?: UserEmailDirectory
 ): Record<string, unknown> {
   const values: Record<string, unknown> =
     extracted.fieldValues ?? ((s.fieldValues ?? s.fields ?? {}) as Record<string, unknown>);
   const titles = { ...(request?.titles ?? {}), ...(extracted.fieldTitles ?? {}) };
   const links = extracted.links ?? {};
   const registerLinks = extracted.registerLinks ?? {};
+  const userLinks = userLinksWithEmail(extracted.userLinks, emails) ?? {};
   const requested = request !== undefined && request.ids.length > 0;
 
   const order: string[] = requested
@@ -302,6 +319,9 @@ function buildAgentRead(
       entry.cards = links[fieldId];
     } else if (registerLinks[fieldId]) {
       entry.entries = registerLinks[fieldId];
+    } else if (userLinks[fieldId]) {
+      // Card 1634130: campo de usuário com o e-mail junto do nome (mesmo molde de cards/entries).
+      entry.users = userLinks[fieldId];
     } else {
       const value = fieldId in values ? values[fieldId] : null;
       if (requested && request.mode === "original") {
@@ -322,7 +342,7 @@ function buildAgentRead(
   // v9 (g, conversas 857 e runs 1125/1126): vencimento, responsável e etiquetas SEMPRE
   // presentes (null e [] querem dizer vazio), para o agente não confundir vazio com não lido.
   // O dropEmpty não tira null nem [] no primeiro nível.
-  const state = cardStateOf(raw);
+  const state = cardStateOf(raw, emails);
   return {
     cardId: s.cardId ?? s.id_card,
     title: s.title,
@@ -484,6 +504,8 @@ interface ExtractedCard {
   fieldTitles?: Record<string, string>;
   links?: Record<string, CardLink[]>;
   registerLinks?: Record<string, RegisterLink[]>;
+  /** Card 1634130: campos de usuário (`value` = id do usuário, `valueString` = nome). */
+  userLinks?: Record<string, UserRef[]>;
 }
 
 /**
@@ -501,6 +523,7 @@ function extractValuesAndLinks(raw: unknown): ExtractedCard {
   const titlesByField = new Map<string, string>();
   const linksByField = new Map<string, CardLink[]>();
   const registerLinksByField = new Map<string, RegisterLink[]>();
+  const userLinksByField = new Map<string, UserRef[]>();
 
   for (const answer of formAnswers) {
     if (isDeleted(answer)) continue;
@@ -544,10 +567,25 @@ function extractValuesAndLinks(raw: unknown): ExtractedCard {
         });
         registerLinksByField.set(key, bucket);
       }
+      if (USER_FIELD_TYPES.has(fieldType) && rawValue !== undefined && /^\d+$/.test(String(rawValue))) {
+        const bucket = userLinksByField.get(key) ?? [];
+        bucket.push({
+          id: Number(rawValue),
+          ...(valueString !== undefined ? { name: valueString } : {})
+        });
+        userLinksByField.set(key, bucket);
+      }
     }
   }
 
-  if (valuesByField.size === 0 && linksByField.size === 0 && registerLinksByField.size === 0) return {};
+  if (
+    valuesByField.size === 0 &&
+    linksByField.size === 0 &&
+    registerLinksByField.size === 0 &&
+    userLinksByField.size === 0
+  ) {
+    return {};
+  }
 
   const fieldValues: Record<string, unknown> = {};
   for (const [key, values] of valuesByField) {
@@ -566,8 +604,43 @@ function extractValuesAndLinks(raw: unknown): ExtractedCard {
     fieldValues: Object.keys(fieldValues).length > 0 ? fieldValues : undefined,
     fieldTitles: titlesByField.size > 0 ? Object.fromEntries(titlesByField) : undefined,
     links: Object.keys(links).length > 0 ? links : undefined,
-    registerLinks: Object.keys(registerLinks).length > 0 ? registerLinks : undefined
+    registerLinks: Object.keys(registerLinks).length > 0 ? registerLinks : undefined,
+    userLinks: userLinksByField.size > 0 ? Object.fromEntries(userLinksByField) : undefined
   };
+}
+
+/** Campos que guardam o id de um usuário da empresa (a tela mostra o nome). */
+const USER_FIELD_TYPES = new Set(["COMBO_BOX_USER_FIELD", "REQUESTER_FIELD"]);
+
+function userLinksWithEmail(
+  userLinks: Record<string, UserRef[]> | undefined,
+  emails: UserEmailDirectory | undefined
+): Record<string, UserRef[]> | undefined {
+  if (!userLinks || Object.keys(userLinks).length === 0) return undefined;
+  const out: Record<string, UserRef[]> = {};
+  for (const [fieldId, users] of Object.entries(userLinks)) {
+    out[fieldId] = users.map((user) => withEmail(user, emails));
+  }
+  return out;
+}
+
+/** O cartão mostra algum usuário (responsável ou campo de usuário preenchido)? */
+export function cardHasUsers(raw: unknown): boolean {
+  if (cardStateOf(raw).responsible !== null) return true;
+  const userLinks = extractValuesAndLinks(raw).userLinks;
+  return userLinks !== undefined && Object.keys(userLinks).length > 0;
+}
+
+function loadEmails(kit: CangeAgentKit): Promise<UserEmailDirectory | undefined> {
+  return loadUserEmailDirectory(() => kit.contracts.listCompanyUsers());
+}
+
+interface BatchRead {
+  read: { raw: unknown; summary: unknown };
+}
+
+function isBatchRead(value: unknown): value is BatchRead {
+  return value !== null && typeof value === "object" && "read" in value;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
