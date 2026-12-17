@@ -3,6 +3,7 @@ import type { NormalizedField } from "../schemas/fields.js";
 import {
   extractAllowedOptionDescriptors,
   normalizeFieldType,
+  isMultipleEmailField,
   validateValueByFieldType,
   type OptionDescriptor
 } from "./fieldTypeGuards.js";
@@ -458,7 +459,12 @@ export function describeExpected(field: NormalizedField): string {
   if (REGISTER_TYPES.has(type)) return "cadastro: id ou nome da entrada";
   if (FLOW_LINK_TYPES.has(type)) return "cartão: id";
   if (BOOLEAN_TYPES.has(type)) return "sim ou não";
-  if (type === "MAIL_FIELD" || type === "EMAIL_FIELD") return "e-mail";
+  if (type === "MAIL_FIELD" || type === "EMAIL_FIELD") {
+    // Card 1634130: o E-mail múltiplo (variation 2) recebe a lista; o comum, um só.
+    return isMultipleEmailField(type, field.variation ?? field.raw?.variation)
+      ? 'e-mails separados por ";"'
+      : "e-mail";
+  }
   if (type === "DOC_FIELD") {
     // R4-P2: o tipo do documento pela variation (a tela recusa CNPJ em campo de CPF).
     const doc = docTypeOf(field.variation ?? field.raw?.variation);
