@@ -20,7 +20,8 @@ import { authOnce, requireCardId, resolveWriteFlowId } from "../write-support.js
  *   cange card checklist add   --card-id N --name "Pendências da IA" --item "texto" [--item ...]
  *   cange card checklist check --card-id N --item "<id, descrição ou trecho>" [--checklist "<nome>"] [--uncheck]
  *
- * Não é o campo CHECK_LIST_FIELD de formulário (esse grava como campo comum, `update-values`).
+ * Não é o campo CHECK_LIST_FIELD de formulário (esse grava pelo `update-values --set`, com a
+ * mescla pela descrição do card 1608269: `utils/checkListField.ts`).
  * Excluir checklist ou item não é exposto.
  */
 

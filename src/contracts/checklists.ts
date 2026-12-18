@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
-
 import { CangeValidationError } from "../client/errors.js";
 import type { CangeClient } from "../client/http.js";
+import { newChecklistHash } from "../utils/cardChecklists.js";
+
+export { newChecklistHash };
 
 /**
  * Card 1597270: o CHECKLIST DO CARTÃO (aba "Checklists" do CardV2, tabelas `check_list` e
@@ -46,11 +47,6 @@ export interface ChecklistsContracts {
   addChecklistItem: (input: Omit<ChecklistItemWrite, "idChecklistItem" | "hash">) => Promise<{ raw: unknown }>;
   /** `POST /checklist/item` com id: marca/desmarca (manda descrição e posição atuais). */
   updateChecklistItem: (input: ChecklistItemWrite & { idChecklistItem: number }) => Promise<{ raw: unknown }>;
-}
-
-/** Identificador do cliente para checklist e item: sha1 de 40 hex, como a tela grava. */
-export function newChecklistHash(seed = ""): string {
-  return createHash("sha1").update(`${seed}:${randomUUID()}:${Date.now()}`).digest("hex");
 }
 
 function assertPositiveInt(value: unknown, label: string): number {

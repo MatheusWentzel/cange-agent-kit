@@ -6,6 +6,14 @@ import { updateCardValuesPayloadSchema } from "../../schemas/cards.js";
 import { createDryRunResult } from "../../utils/dryRun.js";
 import type { FormScope, ResolvedValue } from "../../utils/valueResolver.js";
 import { valuesOf } from "../../utils/valueResolver.js";
+import {
+  REPLACE_CHECKLIST_FLAG,
+  REPLACE_CHECKLIST_HELP,
+  checkListInfo,
+  checkListModeOf,
+  checkListSummary,
+  createCheckListBase
+} from "../checklist-base.js";
 import { annotateCommand } from "../command-metadata.js";
 import { createCommandAction, withExitCode } from "../context.js";
 import { EXIT_CODES } from "../exit-codes.js";
@@ -46,6 +54,7 @@ interface CardUpdateValuesOptions extends InlineValueOptions {
   flowId?: string;
   validateFields?: boolean;
   dryRun?: boolean;
+  replaceChecklist?: boolean;
 }
 
 /** Card 1597270: para onde vai a gravação. Etapa atual = rascunho; o resto = resposta (PUT). */
@@ -71,6 +80,7 @@ export function registerCardUpdateValuesCommand(cardCommand: Command): void {
   addInlineValueOptions(command);
   command
     .option("--validate-fields", "Também recusa chave desconhecida (o --payload é sempre convertido pelos campos; no modo inline a validação já é sempre feita)")
+    .option(REPLACE_CHECKLIST_FLAG, REPLACE_CHECKLIST_HELP)
     .option("--dry-run", "Mostra o payload resolvido e a validação, sem gravar (exit 2 se inválido)")
     .action(
       createCommandAction(async ({ kit, ensureAuth }, options: CardUpdateValuesOptions) => {
@@ -92,11 +102,14 @@ export function registerCardUpdateValuesCommand(cardCommand: Command): void {
   annotateCommand(command, {
     mutates: true,
     envelope:
-      "{ ok, cardId, flowId, updated: [títulos], draft: [títulos gravados no rascunho da etapa atual], saved: [títulos gravados em resposta enviada], notApplied?: [títulos que o perfil do agente não grava], summary }. " +
+      "{ ok, cardId, flowId, updated: [títulos], draft: [títulos gravados no rascunho da etapa atual], saved: [títulos gravados em resposta enviada], notApplied?: [títulos que o perfil do agente não grava], checkList?: {\"<campo checklist>\": {kept, added, removed, checked, total}}, summary }. " +
       "notApplied sai com exit 5 (PARTIAL). Cartão que saiu da etapa antes da gravação: erro code STEP_CHANGED. --dry-run: { dryRun, executed:false, calls[{idForm, route: \"rascunho\"|\"resposta\", values}], validation }",
     fieldsLocation:
-      "Chave do campo: título, id ou hash. Campos de formulários diferentes (etapa atual e inicial) viram uma gravação por formulário. Etapa atual = rascunho (POST /form/pre-new-answer, só as chaves gravadas); inicial e etapas anteriores = PUT /form/answer.",
-    example: 'card update-values --card-id 1234 --set "Valor do Negócio=R$ 2.500,00" --set "Data da ligação=06/10/2026"'
+      "Chave do campo: título, id ou hash. Campos de formulários diferentes (etapa atual e inicial) viram uma gravação por formulário. Etapa atual = rascunho (POST /form/pre-new-answer, só as chaves gravadas); inicial e etapas anteriores = PUT /form/answer. " +
+      'Campo checklist (CHECK_LIST_FIELD): lista de textos --set \'Pendências=["CNPJ divergente","Falta nota"]\' ou [{"description":"...","checked":true}]; o kit mescla pela descrição com o que o campo tem (marcado continua marcado, novo entra no fim, nada sai); --replace-checklist troca a lista (com [] limpa); vazio sem a flag é recusado. Texto sem [ = 1 item.',
+    example:
+      'card update-values --card-id 1234 --set "Valor do Negócio=R$ 2.500,00" --set "Data da ligação=06/10/2026"  ·  ' +
+      'card update-values --card-id 1234 --set \'Pendências=["CNPJ divergente","Falta nota"]\''
   });
 }
 
@@ -132,11 +145,18 @@ async function runInlineMode(
   }
   const outOfScope = otherStepScopes(ctx, new Set(forms.map((form) => form.formId)));
 
+  // Card 1608269: campo checklist mescla com o que o campo tem (lido só se houver um no comando).
+  const checkList = createCheckListBase(kit, {
+    cardId,
+    flowId,
+    cardRaw: card.raw,
+    mode: checkListModeOf(options)
+  });
   const { resolved, issues } = await resolveLayers({
     layers: [inline],
     forms,
     outOfScope,
-    lookups: createWriteLookups(kit, auth)
+    lookups: { ...createWriteLookups(kit, auth), ...checkList.lookups }
   });
 
   const calls = buildCalls(resolved, forms, Number(flowId), Number(cardId), current?.formId);
@@ -145,7 +165,7 @@ async function runInlineMode(
   if (options.dryRun) {
     const validation = validationSummary(issues);
     return withExitCode(
-      { dryRun: true, executed: false, calls, validation, ...formatted },
+      { dryRun: true, executed: false, calls, validation, ...formatted, ...checkListInfo(checkList) },
       validation.valid ? EXIT_CODES.SUCCESS : EXIT_CODES.USAGE
     );
   }
@@ -214,9 +234,10 @@ async function runInlineMode(
     ...routeLists(draft, saved),
     ...(notApplied.length > 0 ? { notApplied: notApplied.map(titleOf), warning: NOT_APPLIED_WARNING } : {}),
     ...formatted,
+    ...checkListInfo(checkList),
     summary: `Cartão ${cardId}: ${sentences.join(" ")}${
       notApplied.length > 0 ? ` NÃO gravou ${fieldTitles(notApplied)}.` : ""
-    }`.trim()
+    }${checkListSummary(checkList)}`.trim()
   };
   return notApplied.length > 0 ? withExitCode(envelope, EXIT_CODES.PARTIAL) : envelope;
 }
@@ -296,11 +317,17 @@ async function runPayloadMode(
       `Nenhum campo do fluxo ${payload.flowId} pertence ao idForm ${payload.idForm}. Use \`cange card update-values --card-id ${payload.cardId} --set "Campo=valor"\` (o kit acha o formulário pelo campo).`
     );
   }
+  const checkList = createCheckListBase(kit, {
+    cardId: payload.cardId,
+    flowId: payload.flowId,
+    cardRaw: card.raw,
+    mode: checkListModeOf(options)
+  });
   const { resolved, issues, passthrough } = await resolveLayers({
     layers: [payload.values, inline],
     forms: [target],
     outOfScope: others,
-    lookups: createWriteLookups(kit, auth),
+    lookups: { ...createWriteLookups(kit, auth), ...checkList.lookups },
     passthroughUnknown: options.validateFields !== true
   });
   const values = mergedValues({ resolved, passthrough });
@@ -308,7 +335,7 @@ async function runPayloadMode(
   if (options.dryRun) {
     const validation = validationSummary(issues);
     return withExitCode(
-      { ...createDryRunResult({ ...payload, values }), route, validation, ...formatted },
+      { ...createDryRunResult({ ...payload, values }), route, validation, ...formatted, ...checkListInfo(checkList) },
       validation.valid ? EXIT_CODES.SUCCESS : EXIT_CODES.USAGE
     );
   }
@@ -316,7 +343,15 @@ async function runPayloadMode(
   payload.values = values;
 
   if (route === "resposta") {
-    return { ...(await kit.contracts.updateCardValues(payload)), route, ...formatted };
+    const saved = await kit.contracts.updateCardValues(payload);
+    const extra = checkListSummary(checkList);
+    return {
+      ...saved,
+      route,
+      ...formatted,
+      ...checkListInfo(checkList),
+      ...(extra !== "" ? { summary: `Cartão ${payload.cardId}: gravou na resposta do formulário ${payload.idForm}.${extra}` } : {})
+    };
   }
   const result = await saveStepDraftProven(kit, {
     flowId: Number(payload.flowId),
@@ -341,9 +376,10 @@ async function runPayloadMode(
     saved: [] as string[],
     ...(missing.length > 0 ? { notApplied: missing, warning: NOT_APPLIED_WARNING } : {}),
     ...formatted,
+    ...checkListInfo(checkList),
     summary: `Cartão ${payload.cardId}: ${draft.length > 0 ? draftSentence(draft, step.stepName) : "nada gravado."}${
       missing.length > 0 ? ` NÃO gravou ${missing.join(", ")}.` : ""
-    }`
+    }${checkListSummary(checkList)}`
   };
   return missing.length > 0 ? withExitCode(envelope, EXIT_CODES.PARTIAL) : envelope;
 }

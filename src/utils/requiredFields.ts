@@ -158,7 +158,7 @@ export function hasDescription(item: unknown): boolean {
 }
 
 /** `checked` do item ("N" quando o item não diz: o default da tela). undefined = ilegível. */
-function checkedOf(item: unknown): string | undefined {
+export function checkedOf(item: unknown): string | undefined {
   if (typeof item === "string") {
     const parsed = parseJsonRecord(item);
     return parsed ? normalizeChecked(parsed.checked) : undefined;
@@ -180,7 +180,8 @@ function normalizeChecked(value: unknown): string {
   return "N";
 }
 
-function parseJsonRecord(text: string): Record<string, unknown> | undefined {
+/** Texto JSON de objeto (a linha gravada do item de check list), ou undefined. */
+export function parseJsonRecord(text: string): Record<string, unknown> | undefined {
   const trimmed = text.trim();
   if (!trimmed.startsWith("{")) return undefined;
   try {
