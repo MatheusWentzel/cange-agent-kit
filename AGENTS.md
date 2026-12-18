@@ -156,7 +156,13 @@ O caminho padrão de toda escrita é UM comando, sem arquivo de rascunho. O `--p
     (`PUT /card` = card_update; `POST`/`DELETE /flow-tag/card` = card_link).
   - `card update --payload` com `flowTagId` dá exit 2: o Cange ignora esse campo no PUT /card (era sucesso falso).
 - Ler vencimento, responsável e etiquetas: `cange card read --card-id <id>` traz sempre `due` ("27/10/2026 00:00" ou
-  null), `responsible` ({id, name} ou null) e `tags` ([{id, name}], sem etiqueta = []).
+  null), `responsible` ({id, name, email} ou null) e `tags` ([{id, name}], sem etiqueta = []).
+- E-mail dos usuários (card #1634130): onde o agente já vê um usuário, o e-mail vem junto. `card read` enxuto:
+  `responsible.email` e, nos campos de usuário/solicitante, `users: [{id, name, email}]`; `--full`: `responsible` e
+  `userLinks` (o `fieldValues` segue com o nome); `card list`: `responsibleEmail`. Uma leitura de `/user/by-company`
+  por comando (o lote `--card-ids` também). Bloqueado, bot de agente e quem não tem e-mail saem sem `email`.
+- Campo E-mail múltiplo (`MAIL_FIELD` com variation 2) recebe vários e-mails separados por `;` (ou `,`):
+  `--set "E-mails=a@x.com;b@y.com"`. O campo E-mail comum aceita um só: lista nele é recusada antes de gravar.
 - Cadastro: `cange register create --register-id <id> --set ...` e
   `cange register update --register-id <id> --form-answer-id <entrada> --set ...`.
 - Valores inline: `--set "Campo=valor"` (repetível, o primeiro `=` separa) ou `--values-json '{"Campo": valor}'`.

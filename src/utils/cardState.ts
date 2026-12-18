@@ -1,4 +1,5 @@
 import { asRecord, extractCardRecord } from "../contracts/raw-adapters.js";
+import { withEmail, type UserEmailDirectory } from "./userEmails.js";
 
 /**
  * v9 (g, decisão de 08/10): vencimento, responsável e etiquetas do cartão com 1 comando
@@ -18,6 +19,8 @@ export type WallClock = string;
 export interface CardResponsible {
   id: number;
   name?: string;
+  /** Card 1634130: só quando quem chama passa o diretório e ele conhece o usuário. */
+  email?: string;
 }
 
 export interface CardTag {
@@ -122,8 +125,9 @@ function textOf(value: unknown): string | undefined {
 /**
  * Estado do cartão no GET /card: `dt_due`, `user_id` + `user.name` e `card_flow_tags[]`
  * (com `flow_tag.description`). Sempre as 3 chaves: null e [] querem dizer vazio.
+ * `emails` (card 1634130): diretório id → e-mail resolvido por quem chama; a função segue pura.
  */
-export function cardStateOf(raw: unknown): CardState {
+export function cardStateOf(raw: unknown, emails?: UserEmailDirectory): CardState {
   const record = extractCardRecord(raw) ?? asRecord(raw) ?? {};
   const user = asRecord(record.user);
   const userId = positiveInt(record.user_id) ?? positiveInt(user?.id_user);
@@ -142,7 +146,10 @@ export function cardStateOf(raw: unknown): CardState {
   }
   return {
     due: dueWallClock(record.dt_due),
-    responsible: userId === undefined ? null : { id: userId, ...(userName !== undefined ? { name: userName } : {}) },
+    responsible:
+      userId === undefined
+        ? null
+        : withEmail({ id: userId, ...(userName !== undefined ? { name: userName } : {}) }, emails),
     tags
   };
 }

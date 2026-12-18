@@ -2,6 +2,24 @@
 
 Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, etc.).
 
+## 2026-12-17
+
+### E-mail dos usuários na leitura e E-mail múltiplo (card #1634130)
+
+- `card read` (enxuto, `--full` e lote `--card-ids`) traz o e-mail do responsável (`responsible.email`) e dos campos
+  `COMBO_BOX_USER_FIELD`/`REQUESTER_FIELD`: no enxuto o campo vira `{id, title, users: [{id, name, email}]}` (no lugar
+  de `value` com o nome); no `--full` entram `responsible` e `userLinks` (o `fieldValues` continua com o nome).
+- `card list` (V1 e V2, saída enxuta) ganha `responsibleEmail` ao lado de `responsibleName`. O `--full` não muda.
+- **Por quê:** o agente via só o nome e não conseguia preencher um campo de e-mail a partir do responsável (caso real:
+  juntar os e-mails dos responsáveis de N cartões filhos num campo do pai).
+- Fonte única: `listCompanyUsers` (`GET /user/by-company`: mesma empresa, sem bloqueado), uma chamada por comando e só
+  quando a saída tem usuário (`src/utils/userEmails.ts`). Bot de agente (`type AG`) e usuário sem e-mail saem sem
+  `email`. Falha na lista não derruba a leitura: sai sem e-mail.
+- Guard do `MAIL_FIELD` com `variation = "2"` (E-mail múltiplo): aceita vários e-mails separados por `;` ou `,`, cada um
+  válido (espelha o `ValidFormAnswerFieldService` do back); o valor vai como veio. O comum e o `EMAIL_FIELD` aceitam um
+  só, e uma lista neles é recusada com "o campo aceita um e-mail só. Para vários, o campo precisa ser E-mail múltiplo".
+- Marcador para o runner: a string `userLinks` em `dist/cli/commands/card-read.js`.
+
 ## 2026-12-10
 
 ### Formato único de `checklists` no `card read` e no `card get` (cards 1597270 e cange-agent-kit#33)
