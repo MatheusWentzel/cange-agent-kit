@@ -171,6 +171,10 @@ export function validateValueByFieldType(
     }
   }
 
+  if (normalizedType === "MAIL_FIELD" || normalizedType === "EMAIL_FIELD") {
+    return validateEmailValue(normalizedType, value, variation);
+  }
+
   const valid = guardDef.guard(value);
   // R4-P2: documento e telefone com a régua da tela (dígito verificador, tipo e 10/11 dígitos).
   const formatError = valid ? typedFormatError(normalizedType, variation, value) : undefined;
@@ -268,13 +272,65 @@ function documentGuard(): GuardDefinition {
   };
 }
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Mensagem do campo de e-mail comum que recebeu uma lista (o back também recusa lista nele). */
+export const SINGLE_EMAIL_LIST_REASON =
+  "o campo aceita um e-mail só. Para vários, o campo precisa ser E-mail múltiplo";
+
 function emailGuard(): GuardDefinition {
   return {
     expected: "string",
-    guard: (value) =>
-      typeof value === "string" &&
-      value.length > 0 &&
-      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+    guard: (value) => typeof value === "string" && value.length > 0 && EMAIL_PATTERN.test(value)
+  };
+}
+
+/** `MAIL_FIELD` com `variation = "2"` é o campo E-mail múltiplo da tela. */
+export function isMultipleEmailField(fieldType: string, variation: unknown): boolean {
+  return normalizeFieldType(fieldType) === "MAIL_FIELD" && String(variation ?? "").trim() === "2";
+}
+
+/**
+ * Card 1634130: espelha o `ValidFormAnswerFieldService` do back. O E-mail múltiplo
+ * (`MAIL_FIELD` variation 2) aceita vários e-mails separados por ";" ou ",", cada um válido; o
+ * valor segue como veio (o back guarda a string). O comum e o `EMAIL_FIELD` aceitam um só, e
+ * uma lista neles ganha o motivo em vez do "não serve" seco.
+ */
+function validateEmailValue(normalizedType: string, value: unknown, variation: unknown): TypeValidationResult {
+  if (isMultipleEmailField(normalizedType, variation)) {
+    const expected = 'string (um ou mais e-mails separados por ";" ou ",")';
+    if (typeof value !== "string") return { valid: false, expected, normalizedType };
+    const emails = value
+      .split(/[;,]/)
+      .map((email) => email.trim())
+      .filter((email) => email !== "");
+    if (emails.length === 0) {
+      return { valid: false, expected, normalizedType, reason: "nenhum e-mail na lista" };
+    }
+    const invalid = emails.filter((email) => !EMAIL_PATTERN.test(email));
+    if (invalid.length > 0) {
+      return {
+        valid: false,
+        expected,
+        normalizedType,
+        reason: `e-mail inválido na lista: ${invalid.map((email) => `"${email}"`).join(", ")}`
+      };
+    }
+    return { valid: true, expected, normalizedType };
+  }
+  const single = TYPE_GUARDS[normalizedType] ?? emailGuard();
+  if (single.guard(value)) return { valid: true, expected: single.expected, normalizedType };
+  const looksLikeList =
+    typeof value === "string" &&
+    value
+      .split(/[;,]/)
+      .map((email) => email.trim())
+      .filter((email) => email !== "").length > 1;
+  return {
+    valid: false,
+    expected: single.expected,
+    normalizedType,
+    ...(looksLikeList ? { reason: SINGLE_EMAIL_LIST_REASON } : {})
   };
 }
 

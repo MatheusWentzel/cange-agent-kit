@@ -6,6 +6,7 @@ import { extractFlowSteps } from "../../contracts/payload-builder.js";
 import type { CardSummary } from "../../contracts/types.js";
 import type { CangeAgentKit } from "../../index.js";
 import { dropEmpty } from "../../utils/lean.js";
+import { loadUserEmailDirectory } from "../../utils/userEmails.js";
 import { listOutput } from "../../utils/toon.js";
 import { annotateCommand } from "../command-metadata.js";
 import { createCommandAction } from "../context.js";
@@ -181,7 +182,7 @@ export function registerCardsListCommand(cardCommand: Command): void {
 
   annotateCommand(command, {
     envelope:
-      `Enxuto (padrão): ${CARD_LIST_DEFAULT_LIMIT} por página: { engine, flowId, total (nesta página), totalCount (todos que casam), truncated, next? (comando pronto da página seguinte, com --cursor), summaries[{cardId, title (real), currentStepId, stepName, responsibleUserId, responsibleName, dueDate, completedAt, complete, archived}] }. ` +
+      `Enxuto (padrão): ${CARD_LIST_DEFAULT_LIMIT} por página: { engine, flowId, total (nesta página), totalCount (todos que casam), truncated, next? (comando pronto da página seguinte, com --cursor), summaries[{cardId, title (real), currentStepId, stepName, responsibleUserId, responsibleName, responsibleEmail (sem e-mail cadastrado, bloqueado ou bot: ausente), dueDate, completedAt, complete, archived}] }. ` +
       "Com --full, V2: { engine, total, totalCount, truncated, summaries[], executionStats }; " +
       "V1 (com --with-*): { engine, raw, summaries[], total }",
     fieldsLocation:
@@ -209,8 +210,14 @@ export async function leanCardSummaries(
   const stepNames = summaries.some((s) => !s.stepName && (s.currentStepId ?? s.step_id) !== undefined)
     ? await loadStepNames(kit, flowId)
     : new Map<string, string>();
+  // Card 1634130: e-mail do responsável, 1 leitura de /user/by-company por página e só quando
+  // algum cartão tem responsável. Falhou: segue sem e-mail.
+  const emails = summaries.some((s) => responsibleIdOf(s) !== undefined)
+    ? await loadUserEmailDirectory(() => kit.contracts.listCompanyUsers())
+    : undefined;
   return summaries.map((s) => {
     const stepId = s.currentStepId ?? s.step_id;
+    const responsibleId = responsibleIdOf(s);
     return {
       cardId: s.cardId ?? s.id_card,
       title: s.title,
@@ -218,6 +225,7 @@ export async function leanCardSummaries(
       stepName: s.stepName ?? (stepId !== undefined ? stepNames.get(String(stepId)) : undefined),
       responsibleUserId: s.responsibleUserId,
       responsibleName: s.responsibleName,
+      responsibleEmail: responsibleId !== undefined ? emails?.get(responsibleId) : undefined,
       dueDate: s.dueDate,
       statusDue: s.statusDue,
       createdAt: s.createdAt,
@@ -227,6 +235,11 @@ export async function leanCardSummaries(
       fieldValues: s.fieldValues ?? s.fields
     };
   });
+}
+
+function responsibleIdOf(summary: CardSummary): number | undefined {
+  const id = Number(summary.responsibleUserId);
+  return Number.isInteger(id) && id > 0 ? id : undefined;
 }
 
 /** Nome das etapas do fluxo (1 leitura do fluxo). Falhou: segue sem os nomes. */
