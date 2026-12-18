@@ -161,6 +161,20 @@ export interface CardsContracts {
     cardId: number;
     values: Record<string, unknown>;
   }) => Promise<{ raw: unknown; summary: CardSummary }>;
+  /**
+   * Card 1597270: grava o RASCUNHO da etapa atual (`POST /form/pre-new-answer`, o autosave da
+   * tela, origin `/Flow/Card-Pre`). Não registra resposta enviada: a etapa só é enviada no
+   * mover, que junta o rascunho com o `--set` numa resposta só. `values` leva SÓ as chaves
+   * gravadas (o back apaga e regrava cada chave recebida). `ignored: true` = o back recusou
+   * porque o cartão já não está na etapa desse formulário (responde 200 assim).
+   */
+  saveStepDraft: (input: {
+    idForm: number;
+    flowId: number;
+    cardId: number;
+    values: Record<string, unknown>;
+    isTestMode?: boolean;
+  }) => Promise<{ raw: unknown; ignored: boolean }>;
   moveCardStep: (input: {
     flowId: number;
     cardId: number;
@@ -223,6 +237,9 @@ export interface CardsContracts {
     linkRaw: unknown;
   }>;
 }
+
+/** Origin que a tela grava no rascunho da etapa (`usePreAnswer` do CardV2). */
+export const STEP_DRAFT_ORIGIN = "/Flow/Card-Pre";
 
 export function createCardsContracts(client: CangeClient): CardsContracts {
   // Cache por-fluxo do mapa etapa->form_id (e do form_init) para o guard de move.
@@ -589,6 +606,28 @@ export function createCardsContracts(client: CangeClient): CardsContracts {
         raw,
         summary: summarizeCard(raw)
       };
+    },
+
+    async saveStepDraft(input) {
+      const parsed = updateCardValuesPayloadSchema.safeParse(input);
+      if (!parsed.success) {
+        throw new CangeValidationError("Payload inválido para saveStepDraft.", {
+          details: parsed.error.format()
+        });
+      }
+      const data = parsed.data;
+      const raw = await client.post<unknown>("/form/pre-new-answer", {
+        body: {
+          id_form: data.idForm,
+          origin: STEP_DRAFT_ORIGIN,
+          flow_id: data.flowId,
+          card_id: data.cardId,
+          values: data.values,
+          ...(input.isTestMode === true ? { isTestMode: true } : {})
+        }
+      });
+      const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+      return { raw, ignored: record.ignored === true };
     },
 
     async moveCardStep(input) {

@@ -51,6 +51,7 @@ function json(body: unknown, status = 200): Response {
 
 /** Resposta do GET /card/locate (padrão: cartão 55 no fluxo 316). */
 let locateResponse: { status: number; body: unknown };
+let lastDraft: { formId: unknown; values: Record<string, unknown> } | undefined;
 
 beforeEach(() => {
   process.env.CANGE_ACCESS_TOKEN = "token";
@@ -66,6 +67,7 @@ beforeEach(() => {
   stderr.length = 0;
   requests.length = 0;
   locateResponse = { status: 200, body: { id_card: 55, flow_id: 316, flow_name: "CNG CRM" } };
+  lastDraft = undefined;
   vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
     stdout.push(String(chunk));
     return true;
@@ -84,6 +86,15 @@ beforeEach(() => {
     if (method === "GET" && url.pathname === "/field/by-flow") return json(FIELDS);
     if (method === "GET" && url.pathname === "/card/") return json(CARD);
     if (method === "PUT" && url.pathname === "/form/answer") return json({ id_card: 55 });
+    // Card 1597270: campo da etapa atual vai para o rascunho (e o kit confere a gravação).
+    if (method === "POST" && url.pathname === "/form/pre-new-answer") {
+      lastDraft = { formId: body?.id_form, values: body?.values ?? {} };
+      return json({ id_form_answer: 9001, form_id: body?.id_form, flow_step_id: null });
+    }
+    if (method === "GET" && url.pathname === "/form/pre-answer" && lastDraft) {
+      const rows = Object.entries(lastDraft.values).map(([name, value]) => ({ value: String(value), field: { name } }));
+      return json({ formsAnswers: { id_form_answer: 9001, form_id: lastDraft.formId, flow_step_id: null, form_answer_fields: rows } });
+    }
     if (method === "POST" && url.pathname === "/card-comment") return json({ id_card_comment: 901, card_id: body?.card_id });
     return json({ message: `rota não mockada: ${method} ${url.pathname}` }, 404);
   });

@@ -43,6 +43,11 @@
 - Em movimentação de etapa com `values`, usar `idForm = flow_step.form_id` da etapa atual.
 - Não usar `flow.form_init_id` para mover etapa (ele é do `card create`).
 - Não usar curl direto quando houver comando da CLI.
+- Preencher a etapa atual e mover UMA vez (card 1597270): `card update-values --card-id <c> --set "Campo=valor"` grava
+  o campo da etapa atual como rascunho (a pessoa vê na tela, o histórico não muda); `card move --card-id <c> --to "<etapa>"`
+  leva o rascunho + `--set` numa resposta só. Nunca mover para a própria etapa para gravar campo.
+- Pendências para conferir item a item: `card checklist add --card-id <c> --name "Pendências da IA" --item "..."`;
+  conferir com `card read` (quem marcou em `checklists[].items[].checkedBy`); marcar com `card checklist check`.
 
 ## Playbooks operacionais
 

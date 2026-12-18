@@ -11,6 +11,14 @@ import { createCommandAction, withExitCode } from "../context.js";
 import { EXIT_CODES } from "../exit-codes.js";
 import { readPayloadFile } from "../helpers.js";
 import {
+  NOT_APPLIED_WARNING,
+  currentStepOf,
+  draftSentence,
+  isTestModeCard,
+  saveStepDraftProven,
+  type CurrentStep
+} from "../step-draft.js";
+import {
   addInlineValueOptions,
   authOnce,
   createWriteLookups,
@@ -40,18 +48,22 @@ interface CardUpdateValuesOptions extends InlineValueOptions {
   dryRun?: boolean;
 }
 
+/** Card 1597270: para onde vai a gravação. Etapa atual = rascunho; o resto = resposta (PUT). */
+type UpdateRoute = "rascunho" | "resposta";
+
 interface UpdateCall {
   idForm: number;
   flowId: number;
   cardId: number;
   values: Record<string, unknown>;
+  route: UpdateRoute;
 }
 
 export function registerCardUpdateValuesCommand(cardCommand: Command): void {
   const command = cardCommand
     .command("update-values")
     .description(
-      "MUTAÇÃO: grava campos do cartão sem mover (1 passo: --card-id + --set). Campo pelo título, id ou hash; o formulário é descoberto pelo campo"
+      "MUTAÇÃO: grava campos do cartão sem mover (1 passo: --card-id + --set). Campo da etapa ATUAL fica como rascunho da etapa (a pessoa vê na tela; vai junto no `card move`); formulário inicial e etapas anteriores gravam direto. Campo pelo título, id ou hash"
     )
     .option("--card-id <id>", "Cartão (número ou link)")
     .option("--flow-id <id>", "Fluxo do cartão (opcional: vem do link do cartão ou do ambiente do run)")
@@ -80,9 +92,10 @@ export function registerCardUpdateValuesCommand(cardCommand: Command): void {
   annotateCommand(command, {
     mutates: true,
     envelope:
-      "{ ok, cardId, flowId, updated: [títulos], summary } (inline). --dry-run: { dryRun, executed:false, calls[{idForm, values}], validation }",
+      "{ ok, cardId, flowId, updated: [títulos], draft: [títulos gravados no rascunho da etapa atual], saved: [títulos gravados em resposta enviada], notApplied?: [títulos que o perfil do agente não grava], summary }. " +
+      "notApplied sai com exit 5 (PARTIAL). Cartão que saiu da etapa antes da gravação: erro code STEP_CHANGED. --dry-run: { dryRun, executed:false, calls[{idForm, route: \"rascunho\"|\"resposta\", values}], validation }",
     fieldsLocation:
-      "Chave do campo: título, id ou hash. Campos de formulários diferentes (etapa atual e inicial) viram uma gravação por formulário.",
+      "Chave do campo: título, id ou hash. Campos de formulários diferentes (etapa atual e inicial) viram uma gravação por formulário. Etapa atual = rascunho (POST /form/pre-new-answer, só as chaves gravadas); inicial e etapas anteriores = PUT /form/answer.",
     example: 'card update-values --card-id 1234 --set "Valor do Negócio=R$ 2.500,00" --set "Data da ligação=06/10/2026"'
   });
 }
@@ -126,7 +139,7 @@ async function runInlineMode(
     lookups: createWriteLookups(kit, auth)
   });
 
-  const calls = buildCalls(resolved, forms, Number(flowId), Number(cardId));
+  const calls = buildCalls(resolved, forms, Number(flowId), Number(cardId), current?.formId);
   // v9 (h): telefone e documento já vão nos `calls[].payload` como a tela grava.
   const formatted = formattedInfo(formattedOf(resolved));
   if (options.dryRun) {
@@ -141,10 +154,34 @@ async function runInlineMode(
     throw new CangeCliUsageError("Nenhum campo para gravar.");
   }
 
+  const step: CurrentStep = {
+    stepId: currentStepId !== undefined ? Number(currentStepId) : undefined,
+    stepName: currentStep?.name,
+    formId: currentStep?.formId !== undefined ? Number(currentStep.formId) : undefined
+  };
   const done: ResolvedValue[] = [];
+  const draft: ResolvedValue[] = [];
+  const saved: ResolvedValue[] = [];
+  const notApplied: ResolvedValue[] = [];
   for (const call of calls) {
+    const ofCall = resolved.filter((item) => Number(item.form.formId) === call.idForm);
     try {
-      await kit.contracts.updateCardValues(call);
+      if (call.route === "rascunho") {
+        const result = await saveStepDraftProven(kit, {
+          flowId: call.flowId,
+          cardId: call.cardId,
+          idForm: call.idForm,
+          values: call.values,
+          stepName: step.stepName,
+          isTestMode: isTestModeCard(card.raw)
+        });
+        const missing = new Set(result.notApplied);
+        draft.push(...ofCall.filter((item) => !missing.has(item.field.name)));
+        notApplied.push(...ofCall.filter((item) => missing.has(item.field.name)));
+      } else {
+        await kit.contracts.updateCardValues(call);
+        saved.push(...ofCall);
+      }
     } catch (error) {
       if (done.length === 0) throw error;
       return withExitCode(
@@ -152,7 +189,8 @@ async function runInlineMode(
           ok: false,
           partial: true,
           cardId: Number(cardId),
-          updated: done.map((item) => item.field.title ?? item.field.name),
+          updated: done.map(titleOf),
+          ...routeLists(draft, saved),
           failedForm: call.idForm,
           error: error instanceof CangeError || error instanceof Error ? error.message : String(error),
           warning: "Parte dos campos foi gravada e parte NÃO. Confira o cartão e grave só o que falta."
@@ -160,25 +198,50 @@ async function runInlineMode(
         EXIT_CODES.PARTIAL
       );
     }
-    done.push(...resolved.filter((item) => Number(item.form.formId) === call.idForm));
+    done.push(...ofCall);
   }
 
-  return {
-    ok: true,
+  const written = [...draft, ...saved];
+  const sentences = [
+    ...(draft.length > 0 ? [draftSentence(draft.map(titleOf), step.stepName)] : []),
+    ...(saved.length > 0 ? [`${draft.length > 0 ? "Gravou" : "gravou"} ${fieldTitles(saved)}.`] : [])
+  ];
+  const envelope = {
+    ok: notApplied.length === 0,
     cardId: Number(cardId),
     flowId: Number(flowId),
-    updated: resolved.map((item) => item.field.title ?? item.field.name),
+    updated: written.map(titleOf),
+    ...routeLists(draft, saved),
+    ...(notApplied.length > 0 ? { notApplied: notApplied.map(titleOf), warning: NOT_APPLIED_WARNING } : {}),
     ...formatted,
-    summary: `Cartão ${cardId}: gravou ${fieldTitles(resolved)}.`
+    summary: `Cartão ${cardId}: ${sentences.join(" ")}${
+      notApplied.length > 0 ? ` NÃO gravou ${fieldTitles(notApplied)}.` : ""
+    }`.trim()
   };
+  return notApplied.length > 0 ? withExitCode(envelope, EXIT_CODES.PARTIAL) : envelope;
 }
 
-function buildCalls(resolved: ResolvedValue[], forms: FormScope[], flowId: number, cardId: number): UpdateCall[] {
+function titleOf(item: ResolvedValue): string {
+  return item.field.title ?? item.field.name;
+}
+
+function routeLists(draft: ResolvedValue[], saved: ResolvedValue[]): { draft: string[]; saved: string[] } {
+  return { draft: draft.map(titleOf), saved: saved.map(titleOf) };
+}
+
+function buildCalls(
+  resolved: ResolvedValue[],
+  forms: FormScope[],
+  flowId: number,
+  cardId: number,
+  currentFormId: string | undefined
+): UpdateCall[] {
   const calls: UpdateCall[] = [];
   for (const form of forms) {
     const values = valuesOf(resolved, form.formId);
     if (Object.keys(values).length === 0) continue;
-    calls.push({ idForm: Number(form.formId), flowId, cardId, values });
+    const route: UpdateRoute = currentFormId !== undefined && form.formId === currentFormId ? "rascunho" : "resposta";
+    calls.push({ idForm: Number(form.formId), flowId, cardId, values, route });
   }
   return calls;
 }
@@ -219,7 +282,14 @@ async function runPayloadMode(
   // vem sem a flag: os `values` gravados têm de ser os mesmos que a aprovação mostrou. A flag só
   // acrescenta a validação (chave desconhecida vira erro em vez de seguir como veio).
   await auth();
-  const { fields } = await kit.contracts.getFieldsByFlow({ flowId: payload.flowId });
+  // Card 1597270: o payload também segue a regra do inline (etapa atual = rascunho). Sem ler o
+  // cartão, o agente que usa payload continuava gravando resposta enviada e duplicando a etapa.
+  const [{ fields }, card] = await Promise.all([
+    kit.contracts.getFieldsByFlow({ flowId: payload.flowId }),
+    kit.contracts.getCard({ flowId: payload.flowId, cardId: payload.cardId, withRelationObjects: false })
+  ]);
+  const step = currentStepOf(card.raw);
+  const route: UpdateRoute = step.formId !== undefined && step.formId === Number(payload.idForm) ? "rascunho" : "resposta";
   const { target, others } = scopesFromFields(fields, payload.idForm);
   if (target.fields.length === 0) {
     throw new CangeValidationError(
@@ -238,12 +308,42 @@ async function runPayloadMode(
   if (options.dryRun) {
     const validation = validationSummary(issues);
     return withExitCode(
-      { ...createDryRunResult({ ...payload, values }), validation, ...formatted },
+      { ...createDryRunResult({ ...payload, values }), route, validation, ...formatted },
       validation.valid ? EXIT_CODES.SUCCESS : EXIT_CODES.USAGE
     );
   }
   throwIfInvalid(issues);
   payload.values = values;
 
-  return { ...(await kit.contracts.updateCardValues(payload)), ...formatted };
+  if (route === "resposta") {
+    return { ...(await kit.contracts.updateCardValues(payload)), route, ...formatted };
+  }
+  const result = await saveStepDraftProven(kit, {
+    flowId: Number(payload.flowId),
+    cardId: Number(payload.cardId),
+    idForm: Number(payload.idForm),
+    values,
+    stepName: step.stepName,
+    isTestMode: isTestModeCard(card.raw)
+  });
+  const titleByName = new Map(target.fields.map((field) => [field.name, field.title ?? field.name]));
+  const title = (key: string) => titleByName.get(key) ?? key;
+  const draft = result.applied.map(title);
+  const missing = result.notApplied.map(title);
+  const envelope = {
+    ok: missing.length === 0,
+    cardId: Number(payload.cardId),
+    flowId: Number(payload.flowId),
+    idForm: Number(payload.idForm),
+    route,
+    updated: draft,
+    draft,
+    saved: [] as string[],
+    ...(missing.length > 0 ? { notApplied: missing, warning: NOT_APPLIED_WARNING } : {}),
+    ...formatted,
+    summary: `Cartão ${payload.cardId}: ${draft.length > 0 ? draftSentence(draft, step.stepName) : "nada gravado."}${
+      missing.length > 0 ? ` NÃO gravou ${missing.join(", ")}.` : ""
+    }`
+  };
+  return missing.length > 0 ? withExitCode(envelope, EXIT_CODES.PARTIAL) : envelope;
 }
