@@ -2,6 +2,23 @@
 
 Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, etc.).
 
+## 2026-12-19
+
+### Conversa de WhatsApp do cartão (card #1647180)
+
+- Novo `card whatsapp --card-id <c> [--flow-id] [--limit] [--full]`: as mensagens de WhatsApp do cartão (recebidas e
+  enviadas), em ordem cronológica, com `dir`, `type`, `text`, `at`, `status`, `attachmentId` e `template`; `error` só
+  em mensagem com falha. Lista todas as conversas do cartão.
+- Padrão 100 mensagens no total do cartão, das mais recentes para trás (teto 300); `truncated` + `more` quando sobra.
+  `text` cortado em 1500 caracteres com o marcador "[…truncado N chars — use --full]".
+- Lê o cartão antes com o mesmo token (régua do `card emails`). Sem conversa: `total: 0`, `conversations: []` e a frase
+  "Este cartão não tem conversa de WhatsApp." (exit 0).
+- **Por quê:** o agente que resume um cartão vindo do WhatsApp só lia o campo Última mensagem e perdia o que o
+  solicitante explicou em várias mensagens (POC Auxiliadora).
+- Depende das rotas `GET /whatsapp-conversation/by-card/:card_id` e `GET /whatsapp-conversation/:id/messages` do back
+  (subconjunto da leva 2). Back sem elas: 404 na primeira chamada.
+- Marcador para o runner: a string `listCardWhatsappConversations` em `dist/contracts/whatsapp.js`.
+
 ## 2026-12-17
 
 ### E-mail dos usuários na leitura e E-mail múltiplo (card #1634130)

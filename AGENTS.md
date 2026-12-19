@@ -59,6 +59,8 @@ Este projeto existe para ser a camada segura entre agentes e a API do Cange.
   - `card list`: título real e `stepName` em cada cartão;
   - `comment list`: os 15 mais recentes, em markdown (`--limit <n>` traz mais; `total` diz quantos existem);
   - `card emails`: os 10 e-mails mais recentes do cartão sem o corpo (`--email-id` traz o texto inteiro de um);
+  - `card whatsapp`: a conversa de WhatsApp do cartão (recebidas e enviadas), em ordem cronológica, até 100 mensagens
+    (`--limit` até 300); texto cortado em 1500 caracteres (`--full` traz inteiro); mídia como `attachmentId`;
     checklists do cartão vêm em `card read` e `card get` (`checklists`, formato na seção de checklist);
   - `card history`: por quais etapas o cartão passou, uma linha por passagem (idas e voltas inclusive), da mais
     antiga para a mais recente: `passages[{order, step, entered, enteredBy, exited?, exitedBy?, time, days, current?, since?}]`,
