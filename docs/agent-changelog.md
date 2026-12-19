@@ -6,11 +6,18 @@ Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, 
 
 ### Conversa de WhatsApp do cartão (card #1647180)
 
-- Novo `card whatsapp --card-id <c> [--flow-id] [--limit] [--full]`: as mensagens de WhatsApp do cartão (recebidas e
+- Novo `card whatsapp --card-id <c> [--flow-id] [--limit] [--full] [--all]`: as mensagens de WhatsApp do cartão (recebidas e
   enviadas), em ordem cronológica, com `dir`, `type`, `text`, `at`, `status`, `attachmentId` e `template`; `error` só
   em mensagem com falha. Lista todas as conversas do cartão.
 - Padrão 100 mensagens no total do cartão, das mais recentes para trás (teto 300); `truncated` + `more` quando sobra.
   `text` cortado em 1500 caracteres com o marcador "[…truncado N chars — use --full]".
+- **Só a partir da criação do cartão, por padrão** (decisão do John no funcional, achado T1): a conversa no Cange é
+  por contato, não por cartão, e um cartão novo do mesmo contato trazia os pedidos antigos, que o agente misturava.
+  Entram as mensagens com horário a partir de `dt_created` do cartão menos 2 minutos (a 1ª mensagem é que cria o
+  cartão); `since` diz o corte, `olderOmitted` (no topo e por conversa) e `older` dizem quantas anteriores ficaram de
+  fora (contadas até 300; acima disso "mais de 300"). `--all` traz a conversa inteira do contato. Cartão sem
+  `dt_created` na resposta: vem tudo, com `scope` avisando. Sem mudança no back.
+- `--limit` só aceita dígitos (`10abc` é erro de uso); no teto (300) o `more` não sugere repetir `--limit 300`.
 - Lê o cartão antes com o mesmo token (régua do `card emails`). Sem conversa: `total: 0`, `conversations: []` e a frase
   "Este cartão não tem conversa de WhatsApp." (exit 0).
 - **Por quê:** o agente que resume um cartão vindo do WhatsApp só lia o campo Última mensagem e perdia o que o
