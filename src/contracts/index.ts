@@ -25,6 +25,7 @@ import { createScheduleProposalContracts } from "./scheduleProposal.js";
 import { createApiToolProposalContracts } from "./apiToolProposal.js";
 import { createTimeTrackingContracts } from "./timeTracking.js";
 import { createUsersContracts } from "./users.js";
+import { createWhatsappContracts } from "./whatsapp.js";
 
 export function createContracts(params: { client: CangeClient; config: CangeResolvedConfig }) {
   const discovery = createDiscoveryContracts(params);
@@ -34,6 +35,7 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
   const checklists = createChecklistsContracts(params.client);
   const comments = createCommentsContracts(params.client);
   const emails = createEmailsContracts(params.client);
+  const whatsapp = createWhatsappContracts(params.client);
   const notifications = createNotificationsContracts(params.client);
   const attachments = createAttachmentsContracts(params.client);
   const artifacts = createArtifactsContracts(params.client);
@@ -129,6 +131,9 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
     listCommentsByCard: comments.listCommentsByCard,
     listCardEmails: emails.listCardEmails,
     getCardEmail: emails.getCardEmail,
+    // #1647180: a conversa de WhatsApp do cartão (conversas e mensagens, só leitura).
+    listCardWhatsappConversations: whatsapp.listCardWhatsappConversations,
+    listWhatsappMessages: whatsapp.listWhatsappMessages,
     flowBuildPing: flowV2Build.ping,
     listFlowBuildFieldTypes: flowV2Build.listFieldTypes,
     getFlowBuildFieldTypeDescriptor: flowV2Build.getFieldTypeDescriptor,
