@@ -53,7 +53,9 @@ const READ_VIA_POST_PATHS: ReadonlySet<string> = new Set([
   // Cartões conectados que o campo de cartão da tela carrega (POP-1, revisão 4).
   "/card/by-cards",
   // C2 (onda 1): nome, tipo e tamanho dos anexos por id (READ_VIA_POST no back).
-  "/attachment/batch"
+  "/attachment/batch",
+  // Valor de um indicador do painel (#1352364; READ_VIA_POST no back).
+  "/panel/data-element/v2"
 ]);
 
 /** True quando a chamada HTTP grava (com o env ligado ela é recusada). */

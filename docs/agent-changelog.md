@@ -2,6 +2,18 @@
 
 Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, etc.).
 
+## 2026-12-22
+
+### Indicadores do painel (card #1352364)
+
+- Novos `indicator list --flow-id <f>` e `indicator get --flow-id <f> --hash <h>`: os indicadores da aba Painel e o valor
+  de um deles, com o mesmo cálculo, o mesmo filtro salvo e a mesma opção de arquivados da tela.
+- "N primeiros" e linha acumulada seguem a regra do front; `unsupported: true` nunca vira zero.
+- `/panel/data-element/v2` entra nas leituras via POST do `CANGE_FORCE_DRY_RUN`.
+- **Por quê:** o agente contava cartões na mão e o número não batia com o painel.
+- Depende do back do card #1352363 (sem ele, o cálculo responde 403 para o agente).
+- Marcador para o runner: a string `getIndicator` em `dist/contracts/indicators.js`.
+
 ## 2026-12-19
 
 ### Conversa de WhatsApp do cartão (card #1647180)

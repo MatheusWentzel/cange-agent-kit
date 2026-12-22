@@ -140,6 +140,10 @@ Convenção (também exposta em `manifest.envelopeConvention` e no `--help` de c
   - Busca priorizando V2, aceita **visualização salva** e busca textual (scope `flow` automático sem view).
 - `pnpm cli flow views list --flow-id <id> [--include-schema]`
   - Lista as **visualizações (views salvas)** do flow com resumo de filtros/colunas/ordenação (usar `.views`; `raw` é pesado).
+- `pnpm cli indicator list --flow-id <id>`
+  - Indicadores do painel do flow (`GET /panel/by-flow`): `{ flowId, total, panels[{id, name, hasFilter, includesArchived, indicators[{hash, title, type}]}], message? }`. Página incorporada (`EMBED`) não entra. Sem painel: `total: 0` e `message`.
+- `pnpm cli indicator get --flow-id <id> --hash <hash>`
+  - Valor de um indicador (`POST /panel/data-element/v2`, leitura), com o filtro salvo (`schema_view`) e os arquivados (`isWithArchived`) do painel, como a tela: `{ flowId, panel, hash, title, type, filterApplied, includesArchived, engine, unsupported, total, rows[], unit?, topLimit?, message?, warning?, note? }`. Gráfico: `rows[{label, series?, value}]` na ordem da tela, com o "N primeiros" (`topLimit`) e a linha acumulada aplicados. Tabela dinâmica: `rowsBy`, `columnsBy?`, `columns?`, `values` e `rows[{row, values}]`. Saída até 100 linhas e 24 colunas (`warning`). `unsupported: true` = não dá para calcular neste fluxo (não é zero). Depende do back do card #1352363.
 - `pnpm cli comment list --flow-id <id> --card-id <id> [--full]`
   - Default é digest: `{ summaries[], total }` com `description` capada em 800 chars (marcador ensina o caminho de volta). `--full` devolve `{raw, summaries[], total}` com o teor COMPLETO (pesado — comentários com transcrição chegam a 100KB+). `--summary-only` é legado (o digest já é o default). `--flow-id` defaulta de `CANGE_CARD_FLOW_ID`; sem ele, o kit descobre o fluxo pelo número do cartão (`GET /card/locate`, saída com `resolved`).
 - `pnpm cli card emails --card-id <id> [--flow-id <id>] [--limit <n>] [--email-id <id>]`

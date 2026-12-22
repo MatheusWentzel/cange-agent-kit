@@ -65,6 +65,7 @@ import { registerFlowBuildStepRelationshipCommands } from "./commands/flow-build
 import { registerFlowGetCommand } from "./commands/flow-get.js";
 import { registerFlowQueryCommand } from "./commands/flow-query.js";
 import { registerFlowViewsListCommand } from "./commands/flow-views-list.js";
+import { registerIndicatorGetCommand, registerIndicatorListCommand } from "./commands/indicator.js";
 import { registerGuideCommand } from "./commands/guide.js";
 import { registerMapCommand } from "./commands/map.js";
 import { registerManifestCommand } from "./commands/manifest.js";
@@ -205,6 +206,13 @@ export function createProgram(): Command {
     .command("register-form-answer")
     .description("Operações de resposta de formulário de register");
   registerRegisterFormAnswerGetCommand(registerFormAnswerCommand);
+
+  // Card #1352364: indicadores do painel do fluxo (só leitura).
+  const indicatorCommand = program
+    .command("indicator")
+    .description("Indicadores do painel de um flow (só leitura)");
+  registerIndicatorListCommand(indicatorCommand);
+  registerIndicatorGetCommand(indicatorCommand);
 
   const timeTrackingCommand = program
     .command("time-tracking")

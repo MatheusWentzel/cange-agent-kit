@@ -16,6 +16,7 @@ import { createFlowQueryContracts } from "./flowQuery.js";
 import { createFlowV2BuildContracts } from "./flowV2Build.js";
 import { createFlowViewsContracts } from "./flowViews.js";
 import { createFlowsContracts } from "./flows.js";
+import { createIndicatorsContracts } from "./indicators.js";
 import { createNotificationsContracts } from "./notifications.js";
 import { createPayloadBuilderContracts } from "./payload-builder.js";
 import { createRegisterQueryContracts } from "./registerQuery.js";
@@ -51,6 +52,7 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
   const conditionals = createConditionalsContracts({ client: params.client, users, registerQuery, cards });
   const flowQuery = createFlowQueryContracts(params.client);
   const flowViews = createFlowViewsContracts(params.client);
+  const indicators = createIndicatorsContracts(params.client);
   const flowCards = createFlowCardsContracts({ cards, flows, flowQuery });
   const payloadBuilder = createPayloadBuilderContracts({
     flows,
@@ -97,6 +99,9 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
     getQueryEngineStatus: flowQuery.getQueryEngineStatus,
     listFlowViews: flowViews.listFlowViews,
     getFlowView: flowViews.getFlowView,
+    // #1352364: indicadores do painel (o cálculo é POST, mas LEITURA; READ_VIA_POST no back).
+    listIndicators: indicators.listIndicators,
+    getIndicator: indicators.getIndicator,
     getCardRelationship: cards.getCardRelationship,
     getCardAttachmentDownloads: attachments.getCardAttachmentDownloads,
     getArtifactsByCard: artifacts.getArtifactsByCard,

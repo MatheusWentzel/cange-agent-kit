@@ -209,6 +209,17 @@ export const JOURNEYS: Journey[] = [
       "NÃO liste os cartões para contar ou somar com python/jq: a lista pagina em 20 e o cálculo na mão erra e custa caro. `cards count`/`cards sum` já devolvem o número."
   },
   {
+    id: "indicadores_do_painel",
+    title: "Ler um número que já existe no painel do fluxo",
+    when: "a pergunta é sobre um indicador, gráfico ou número da aba Painel do fluxo",
+    steps: [
+      "cange indicator list --flow-id <f>: os indicadores por painel (título, tipo e hash).",
+      "cange indicator get --flow-id <f> --hash <hash>: o valor, com o mesmo cálculo e o mesmo filtro da tela. Se `filterApplied` ou `includesArchived` vier true, diga na resposta que o painel tem filtro ou inclui arquivados."
+    ],
+    pitfall:
+      "Se o número já existe no painel, use o indicador em vez de contar cartões: a conta na mão ignora o filtro do painel e não bate com a tela. `unsupported: true` não é zero: diga que o indicador não pode ser calculado neste fluxo."
+  },
+  {
     id: "ler_cadastro",
     title: "Ler as entradas de um cadastro (register)",
     when: "listar registros (clientes, produtos, fornecedores…)",
@@ -227,6 +238,7 @@ export const GOLDEN_RULES: string[] = [
   "Comece pelo MAPA: `cange map` dá flows + etapas + campos + vínculos em 1 chamada — não reconstrua o ambiente na unha.",
   "Ler card: `cange card read --fields \"<títulos>\"` com só os campos que precisa (ou `card read` inteiro, enxuto); `card get` (com raw pesado) só quando precisar da estrutura crua. Não releia o mesmo cartão sem motivo.",
   "Contar ou somar: `cange cards count` / `cange cards sum` (não python/jq sobre a lista). Listas vêm em páginas de 20 com `total` e `next`.",
+  "Número que já está no painel do fluxo: `cange indicator list` / `cange indicator get`, não conte cartões.",
   "MUTAÇÃO com `--payload` recebe o CAMINHO de um arquivo .json, NUNCA JSON inline. Vencimento, responsável e etiqueta não precisam de arquivo: `card update --card-id <c> --due|--responsible|--add-tag`. Leitura usa flags diretas.",
   "Em `values`, a chave é o `id`/`name` do field (de `fields by-flow`/`step-form`), e o valor de um campo de opção é o CÓDIGO (`value`), não o texto.",
   "Ler texto de campo: use `valueString`; `value` costuma ser só o código da opção.",

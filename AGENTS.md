@@ -69,6 +69,10 @@ Este projeto existe para ser a camada segura entre agentes e a API do Cange.
     tem `current` e `since`; até 60 passagens (as mais recentes, `warning` avisa o corte); só o nome de quem moveu.
     Sem movimento: `total: 0` e a nota de sem histórico (diga isso; não calcule tempo pela criação do cartão).
     Cartão concluído traz `complete`. Lê o cartão antes: quem não lê o cartão recebe o mesmo erro de inexistente;
+  - `indicator list` / `indicator get`: indicadores do painel do fluxo, com o cálculo e o filtro da tela.
+    `rows[{label, series?, value}]` no gráfico; `rows[{row, values}]` com `columns`/`values` na tabela dinâmica.
+    `filterApplied` e `includesArchived` dizem o recorte do painel; `unsupported: true` não é zero; saída até 100 linhas
+    (`warning` avisa, `total` diz quantas). Para número que já existe no painel, use isto em vez de contar cartões;
   - `map`: campos sem o hash `name` (o `values` aceita o id numérico do campo como chave em card create,
     update-values, move, add-child (também no `linkField`) e register create/update; o kit traduz para o hash
     antes de gravar e id inexistente falha sem gravar nada; `map --full` mostra o hash).
