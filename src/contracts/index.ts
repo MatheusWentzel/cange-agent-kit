@@ -102,6 +102,8 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
     // #1352364: indicadores do painel (o cálculo é POST, mas LEITURA; READ_VIA_POST no back).
     listIndicators: indicators.listIndicators,
     getIndicator: indicators.getIndicator,
+    // #1604641: horas lançadas no cartão.
+    listTimeTrackingByCard: timeTracking.listTimeTrackingByCard,
     getCardRelationship: cards.getCardRelationship,
     getCardAttachmentDownloads: attachments.getCardAttachmentDownloads,
     getArtifactsByCard: artifacts.getArtifactsByCard,

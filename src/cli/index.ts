@@ -82,6 +82,7 @@ import { registerRegisterGetCommand } from "./commands/register-get.js";
 import { registerRegisterUpdateCommand } from "./commands/register-update.js";
 import { registerStepFormCommand } from "./commands/step-form.js";
 import { registerTimeTrackingCreateCommand } from "./commands/time-tracking-create.js";
+import { registerTimeTrackingListCommand } from "./commands/time-tracking-list.js";
 
 export function createProgram(): Command {
   const program = new Command();
@@ -217,6 +218,7 @@ export function createProgram(): Command {
   const timeTrackingCommand = program
     .command("time-tracking")
     .description("Operações de time tracking");
+  registerTimeTrackingListCommand(timeTrackingCommand);
   registerTimeTrackingCreateCommand(timeTrackingCommand);
 
   const flowBuildCommand = program

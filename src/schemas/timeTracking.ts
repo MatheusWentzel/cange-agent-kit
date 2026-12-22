@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { idLikeSchema } from "./common.js";
+
 export const createTimeTrackingPayloadSchema = z.object({
   flowId: z.number().int().positive().optional(),
   cardId: z.number().int().positive().optional(),
@@ -14,3 +16,11 @@ export const createTimeTrackingPayloadSchema = z.object({
 });
 
 export type CreateTimeTrackingPayload = z.infer<typeof createTimeTrackingPayloadSchema>;
+
+/** Lançamentos de um cartão (`GET /time-tracking/by-card`). */
+export const listTimeTrackingParamsSchema = z.object({
+  cardId: idLikeSchema,
+  flowId: idLikeSchema
+});
+
+export type ListTimeTrackingParams = z.infer<typeof listTimeTrackingParamsSchema>;

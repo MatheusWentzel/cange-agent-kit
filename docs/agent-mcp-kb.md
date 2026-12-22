@@ -140,6 +140,8 @@ Convenção (também exposta em `manifest.envelopeConvention` e no `--help` de c
   - Busca priorizando V2, aceita **visualização salva** e busca textual (scope `flow` automático sem view).
 - `pnpm cli flow views list --flow-id <id> [--include-schema]`
   - Lista as **visualizações (views salvas)** do flow com resumo de filtros/colunas/ordenação (usar `.views`; `raw` é pesado).
+- `pnpm cli time-tracking list --card-id <id> [--flow-id <id>]`
+  - Horas lançadas no cartão (`GET /time-tracking/by-card`): `{ cardId, flowId, title, total{seconds, time}, entriesTotal, byPerson[], byStep[], running[], warning?, entries[], note? }`. Totais = soma de `duration` (segundos) dos concluídos, como a tela; `running` fica à parte; `entries` = 60 mais recentes. Só nomes de pessoas. Lê o cartão antes (a rota devolve `[]` tanto sem acesso quanto sem horas).
 - `pnpm cli indicator list --flow-id <id>`
   - Indicadores do painel do flow (`GET /panel/by-flow`): `{ flowId, total, panels[{id, name, hasFilter, includesArchived, indicators[{hash, title, type}]}], message? }`. Página incorporada (`EMBED`) não entra. Sem painel: `total: 0` e `message`.
 - `pnpm cli indicator get --flow-id <id> --hash <hash>`

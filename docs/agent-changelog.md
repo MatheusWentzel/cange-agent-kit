@@ -4,6 +4,13 @@ Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, 
 
 ## 2026-12-22
 
+### Horas lançadas no cartão (card #1604641)
+
+- Novo `time-tracking list --card-id <c> [--flow-id <f>]`: total, por pessoa, por etapa, em andamento e os 60 lançamentos
+  mais recentes. `time-tracking create` não muda.
+- **Por quê:** nenhum agente lia as horas; quem perguntava precisava abrir o cartão e somar.
+- Marcador para o runner: a string `listTimeTrackingByCard` em `dist/contracts/timeTracking.js`.
+
 ### Indicadores do painel (card #1352364)
 
 - Novos `indicator list --flow-id <f>` e `indicator get --flow-id <f> --hash <h>`: os indicadores da aba Painel e o valor
