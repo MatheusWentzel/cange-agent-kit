@@ -16,6 +16,7 @@ import { createFlowQueryContracts } from "./flowQuery.js";
 import { createFlowV2BuildContracts } from "./flowV2Build.js";
 import { createFlowViewsContracts } from "./flowViews.js";
 import { createFlowsContracts } from "./flows.js";
+import { createActivityContracts } from "./activity.js";
 import { createIndicatorsContracts } from "./indicators.js";
 import { createNotificationsContracts } from "./notifications.js";
 import { createPayloadBuilderContracts } from "./payload-builder.js";
@@ -53,6 +54,7 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
   const flowQuery = createFlowQueryContracts(params.client);
   const flowViews = createFlowViewsContracts(params.client);
   const indicators = createIndicatorsContracts(params.client);
+  const activity = createActivityContracts(params.client);
   const flowCards = createFlowCardsContracts({ cards, flows, flowQuery });
   const payloadBuilder = createPayloadBuilderContracts({
     flows,
@@ -104,6 +106,8 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
     getIndicator: indicators.getIndicator,
     // #1604641: horas lançadas no cartão.
     listTimeTrackingByCard: timeTracking.listTimeTrackingByCard,
+    // #1667677: atividades do cartão e do fluxo.
+    getActivitySummary: activity.getActivitySummary,
     getCardRelationship: cards.getCardRelationship,
     getCardAttachmentDownloads: attachments.getCardAttachmentDownloads,
     getArtifactsByCard: artifacts.getArtifactsByCard,

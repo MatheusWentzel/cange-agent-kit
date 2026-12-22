@@ -69,6 +69,9 @@ Este projeto existe para ser a camada segura entre agentes e a API do Cange.
     tem `current` e `since`; até 60 passagens (as mais recentes, `warning` avisa o corte); só o nome de quem moveu.
     Sem movimento: `total: 0` e a nota de sem histórico (diga isso; não calcule tempo pela criação do cartão).
     Cartão concluído traz `complete`. Lê o cartão antes: quem não lê o cartão recebe o mesmo erro de inexistente;
+  - `activity card --card-id` / `activity flow --flow-id [--from] [--to]`: o que mudou no cartão e o que foi feito no fluxo
+    (padrão: hoje, horário de Brasília). Totais contam o período inteiro. Quem não administra o fluxo recebe só os cartões que
+    vê, com o aviso em `escopo`: repita o aviso na resposta;
   - `time-tracking list --card-id`: horas lançadas no cartão: `total`, `byPerson`, `byStep` (contam todos), `running` (em
     andamento, fora do total) e os 60 lançamentos mais recentes em `entries`. Sem horas: `note`. Lê o cartão antes: quem
     não lê o cartão recebe o erro de inexistente, não "sem horas";

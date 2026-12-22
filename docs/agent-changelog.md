@@ -4,6 +4,14 @@ Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, 
 
 ## 2026-12-22
 
+### Atividades do cartão e do fluxo (card #1667677)
+
+- Novos `activity card --card-id <c>` e `activity flow --flow-id <f> [--from] [--to]`, pela rota nova `GET /activity/summary`.
+- **Por quê:** o agente só conhecia passagens de etapa e comentários; não sabia quem alterou um campo nem resumia o dia do fluxo.
+- Quem não administra o fluxo recebe o resumo dos cartões que vê, com o aviso em `escopo`.
+- **Depende do back** com a rota nova: sem ela, os dois comandos respondem 404.
+- Marcador para o runner: a string `/activity/summary` em `dist/contracts/activity.js`.
+
 ### Horas lançadas no cartão (card #1604641)
 
 - Novo `time-tracking list --card-id <c> [--flow-id <f>]`: total, por pessoa, por etapa, em andamento e os 60 lançamentos

@@ -140,6 +140,10 @@ Convenção (também exposta em `manifest.envelopeConvention` e no `--help` de c
   - Busca priorizando V2, aceita **visualização salva** e busca textual (scope `flow` automático sem view).
 - `pnpm cli flow views list --flow-id <id> [--include-schema]`
   - Lista as **visualizações (views salvas)** do flow com resumo de filtros/colunas/ordenação (usar `.views`; `raw` é pesado).
+- `pnpm cli activity card --card-id <id> [--flow-id <id>]`
+  - O que mudou no cartão (`GET /activity/summary` com `card_id`): totais por tipo e pessoa, automações por situação e os 100 eventos mais recentes, com os mesmos eventos da aba Atividades. Lê o cartão antes: sem acesso é erro.
+- `pnpm cli activity flow --flow-id <id> [--from <aaaa-mm-dd>] [--to <aaaa-mm-dd>]`
+  - O que foi feito no fluxo no período (padrão: hoje, dia de Brasília). Administrador do fluxo recebe tudo; os demais papéis, só os eventos dos cartões que veem, com o aviso em `escopo`. O plano pode reduzir o período: vale `periodo.aplicado`.
 - `pnpm cli time-tracking list --card-id <id> [--flow-id <id>]`
   - Horas lançadas no cartão (`GET /time-tracking/by-card`): `{ cardId, flowId, title, total{seconds, time}, entriesTotal, byPerson[], byStep[], running[], warning?, entries[], note? }`. Totais = soma de `duration` (segundos) dos concluídos, como a tela; `running` fica à parte; `entries` = 60 mais recentes. Só nomes de pessoas. Lê o cartão antes (a rota devolve `[]` tanto sem acesso quanto sem horas).
 - `pnpm cli indicator list --flow-id <id>`
