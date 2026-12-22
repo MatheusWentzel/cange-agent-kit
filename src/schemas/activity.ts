@@ -3,7 +3,8 @@ import { z } from "zod";
 import { idLikeSchema } from "./common.js";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const daySchema = z
+/** Dia que existe, em `aaaa-mm-dd`. */
+export const daySchema = z
   .string()
   .trim()
   .refine((text) => {

@@ -72,6 +72,9 @@ Este projeto existe para ser a camada segura entre agentes e a API do Cange.
   - `activity card --card-id` / `activity flow --flow-id [--from] [--to]`: o que mudou no cartão e o que foi feito no fluxo
     (padrão: hoje, horário de Brasília). Totais contam o período inteiro. Quem não administra o fluxo recebe só os cartões que
     vê, com o aviso em `escopo`: repita o aviso na resposta;
+  - `register statement --entry-id [--field-id] [--from] [--to]`: movimentações de saldo de um registro, com os saldos de
+    "Ver movimentações". Totais contam o período inteiro. `divergencia` = campo e extrato não batem: diga a frase, sem afirmar
+    a causa. `situacao` com `campos: []` = saldo não calculado: não estime. Só lê, nunca corrige saldo;
   - `time-tracking list --card-id`: horas lançadas no cartão: `total`, `byPerson`, `byStep` (contam todos), `running` (em
     andamento, fora do total) e os 60 lançamentos mais recentes em `entries`. Sem horas: `note`. Lê o cartão antes: quem
     não lê o cartão recebe o erro de inexistente, não "sem horas";

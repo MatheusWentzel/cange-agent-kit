@@ -21,6 +21,7 @@ import { createIndicatorsContracts } from "./indicators.js";
 import { createNotificationsContracts } from "./notifications.js";
 import { createPayloadBuilderContracts } from "./payload-builder.js";
 import { createRegisterQueryContracts } from "./registerQuery.js";
+import { createRegisterStatementContracts } from "./registerStatement.js";
 import { createRegistersContracts } from "./registers.js";
 import { createResourceAccessContracts } from "./resourceAccess.js";
 import { createScheduleProposalContracts } from "./scheduleProposal.js";
@@ -55,6 +56,7 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
   const flowViews = createFlowViewsContracts(params.client);
   const indicators = createIndicatorsContracts(params.client);
   const activity = createActivityContracts(params.client);
+  const registerStatement = createRegisterStatementContracts(params.client);
   const flowCards = createFlowCardsContracts({ cards, flows, flowQuery });
   const payloadBuilder = createPayloadBuilderContracts({
     flows,
@@ -108,6 +110,8 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
     listTimeTrackingByCard: timeTracking.listTimeTrackingByCard,
     // #1667677: atividades do cartão e do fluxo.
     getActivitySummary: activity.getActivitySummary,
+    // #1667679: movimentações de saldo de um registro.
+    getRegisterStatement: registerStatement.getRegisterStatement,
     getCardRelationship: cards.getCardRelationship,
     getCardAttachmentDownloads: attachments.getCardAttachmentDownloads,
     getArtifactsByCard: artifacts.getArtifactsByCard,

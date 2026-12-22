@@ -4,6 +4,13 @@ Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, 
 
 ## 2026-12-22
 
+### Movimentações de saldo do cadastro (card #1667679)
+
+- Novo `register statement --entry-id <e> [--field-id <f>] [--from] [--to]`, pela rota nova `GET /transaction/statement`.
+- **Por quê:** o agente via os cartões ligados ao registro, mas não somava entradas e saídas nem conferia o saldo do campo.
+- **Depende do back** com a rota nova: sem ela, o comando responde 404.
+- Marcador para o runner: a string `/transaction/statement` em `dist/contracts/registerStatement.js`.
+
 ### Atividades do cartão e do fluxo (card #1667677)
 
 - Novos `activity card --card-id <c>` e `activity flow --flow-id <f> [--from] [--to]`, pela rota nova `GET /activity/summary`.

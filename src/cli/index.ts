@@ -80,6 +80,7 @@ import { registerRegisterCreateCommand } from "./commands/register-create.js";
 import { registerRegisterEntriesCommand } from "./commands/register-entries.js";
 import { registerRegisterFormAnswerGetCommand } from "./commands/register-form-answer-get.js";
 import { registerRegisterGetCommand } from "./commands/register-get.js";
+import { registerRegisterStatementCommand } from "./commands/register-statement.js";
 import { registerRegisterUpdateCommand } from "./commands/register-update.js";
 import { registerStepFormCommand } from "./commands/step-form.js";
 import { registerTimeTrackingCreateCommand } from "./commands/time-tracking-create.js";
@@ -127,6 +128,7 @@ export function createProgram(): Command {
   const registerCommand = program.command("register").description("Operações de register");
   registerRegisterGetCommand(registerCommand);
   registerRegisterEntriesCommand(registerCommand);
+  registerRegisterStatementCommand(registerCommand);
   registerRegisterCreateCommand(registerCommand);
   registerRegisterUpdateCommand(registerCommand);
 
@@ -209,13 +211,13 @@ export function createProgram(): Command {
     .description("Operações de resposta de formulário de register");
   registerRegisterFormAnswerGetCommand(registerFormAnswerCommand);
 
-  // Card #1352364: indicadores do painel do fluxo (só leitura).
   const activityCommand = program
     .command("activity")
     .description("Atividades: o que mudou em um card e o que foi feito em um flow (leitura)");
   registerActivityCardCommand(activityCommand);
   registerActivityFlowCommand(activityCommand);
 
+  // Card #1352364: indicadores do painel do fluxo (só leitura).
   const indicatorCommand = program
     .command("indicator")
     .description("Indicadores do painel de um flow (só leitura)");
