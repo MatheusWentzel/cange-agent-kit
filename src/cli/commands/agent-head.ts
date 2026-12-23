@@ -128,7 +128,7 @@ const PROPOSAL_ERROR_HINTS: Record<string, string> = {
   DOC_NOT_FOUND: "Confira o id em docs[] do `cange agent head`.",
   DOC_NOT_EDITABLE:
     "Modelo muda com --kind modelo e o mesmo --name; doc de consulta, só quem administra o agente muda, na aba Cabeça.",
-  EDIT_REQUIRES_HUMAN_REQUEST: "Não insista: diga que a pessoa pode pedir essa mudança na conversa com você.",
+  EDIT_REQUIRES_HUMAN_REQUEST: "Não insista. Se a mensagem traz uma frase pronta, repasse-a à pessoa como está.",
   // Rodada 7: proposta de identidade (missão, escopo, políticas, regras).
   IDENTITY_REQUIRES_HUMAN_REQUEST:
     "Missão, escopo, políticas e regras só se propõem quando uma pessoa pede isso nesta conversa. Não insista; diga que quem administra o agente muda na aba Cabeça.",
@@ -769,7 +769,14 @@ export function registerAgentHeadCommands(agentCommand: Command): void {
             : "";
         const note = result.deduped
           ? `Essa mesma proposta já estava aguardando aprovação (#${result.proposalId ?? "?"}). Não proponha de novo; diga ao usuário que ela aguarda ${approver}.`
-          : `Pedido de aprovação #${result.proposalId ?? "?"} aberto para ${approver}. A mudança só vale depois que o dono aprovar: ` +
+          : `Pedido de aprovação #${result.proposalId ?? "?"} aberto para ${approver}. ` +
+            // Onde se decide: só o pedido reconhecido, de quem pode aprovar, aprova na conversa.
+            (result.inlineAllowed === null
+              ? ""
+              : result.inlineAllowed && result.requesterCanApprove === true
+                ? "Quem pediu aprova aqui na conversa. "
+                : `Não se aprova nesta conversa: diga ao usuário que você enviou para a aba Aprovações de ${approver}. `) +
+            `A mudança só vale depois que o dono aprovar: ` +
             "diga ao usuário que você PEDIU a aprovação (nunca que já salvou). Não espere a decisão nem repita o comando.";
         return {
           proposalId: result.proposalId,

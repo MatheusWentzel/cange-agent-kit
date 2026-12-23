@@ -1506,13 +1506,35 @@ describe("cange agent head / doc / propose (CLI)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("diz onde se aprova: na conversa só o pedido de quem pode aprovar; sugestão vai para a aba Aprovações; back antigo não diz", async () => {
+    const cases: Array<[Record<string, unknown>, string | null, string | null]> = [
+      [{ inline_allowed: true, requester_can_approve: true }, "aprova aqui na conversa", "aba Aprovações"],
+      [{ inline_allowed: true, requester_can_approve: false }, "aba Aprovações de Matheus", "aprova aqui"],
+      [{ origin: "agent_suggestion", inline_allowed: false, requester_can_approve: true }, "aba Aprovações de Matheus", "aprova aqui"],
+      [{}, "PEDIU a aprovação", "aba Aprovações"]
+    ];
+    for (const [over, has, hasNot] of cases) {
+      vi.restoreAllMocks();
+      const printed: string[] = [];
+      vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+        printed.push(String(chunk));
+        return true;
+      });
+      mockFetchSequence([{ status: 201, body: { ...PROPOSAL_CREATED, kind: "documento", ...over } }]);
+      await propose("--kind", "documento", "--id", "d1", "--base-sha", "a".repeat(64), "--file", skeletonPath);
+      const { note } = JSON.parse(printed.join("")) as { note: string };
+      expect(note).toContain(has);
+      expect(note).not.toContain(hasNot);
+    }
+  });
+
   it("recusas novas trazem o próximo passo; LEARNINGS_FULL manda ler e propor menor", async () => {
     const cases: Array<[string, number, string]> = [
       ["HEAD_BASE_CHANGED", 409, "Leia de novo"],
       ["BASE_SHA_REQUIRED", 422, "--base-sha"],
       ["DOC_NOT_FOUND", 404, "docs[]"],
       ["DOC_NOT_EDITABLE", 422, "aba Cabeça"],
-      ["EDIT_REQUIRES_HUMAN_REQUEST", 422, "Não insista"],
+      ["EDIT_REQUIRES_HUMAN_REQUEST", 422, "frase pronta, repasse-a"],
       ["LEARNINGS_FULL", 422, "Se a pessoa pedir, leia o arquivo e proponha uma versão mais curta com --kind documento."]
     ];
     for (const [code, status, hint] of cases) {
