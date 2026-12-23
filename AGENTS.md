@@ -69,6 +69,19 @@ Este projeto existe para ser a camada segura entre agentes e a API do Cange.
     tem `current` e `since`; até 60 passagens (as mais recentes, `warning` avisa o corte); só o nome de quem moveu.
     Sem movimento: `total: 0` e a nota de sem histórico (diga isso; não calcule tempo pela criação do cartão).
     Cartão concluído traz `complete`. Lê o cartão antes: quem não lê o cartão recebe o mesmo erro de inexistente;
+  - `activity card --card-id` / `activity flow --flow-id [--from] [--to]`: o que mudou no cartão e o que foi feito no fluxo
+    (padrão: hoje, horário de Brasília). Totais contam o período inteiro. Quem não administra o fluxo recebe só os cartões que
+    vê, com o aviso em `escopo`: repita o aviso na resposta;
+  - `register statement --entry-id [--field-id] [--from] [--to]`: movimentações de saldo de um registro, com os saldos de
+    "Ver movimentações". Totais contam o período inteiro. `divergencia` = campo e extrato não batem: diga a frase, sem afirmar
+    a causa. `situacao` com `campos: []` = saldo não calculado: não estime. Só lê, nunca corrige saldo;
+  - `time-tracking list --card-id`: horas lançadas no cartão: `total`, `byPerson`, `byStep` (contam todos), `running` (em
+    andamento, fora do total) e os 60 lançamentos mais recentes em `entries`. Sem horas: `note`. Lê o cartão antes: quem
+    não lê o cartão recebe o erro de inexistente, não "sem horas";
+  - `indicator list` / `indicator get`: indicadores do painel do fluxo, com o cálculo e o filtro da tela.
+    `rows[{label, series?, value}]` no gráfico; `rows[{row, values}]` com `columns`/`values` na tabela dinâmica.
+    `filterApplied` e `includesArchived` dizem o recorte do painel; `unsupported: true` não é zero; saída até 100 linhas
+    (`warning` avisa, `total` diz quantas). Para número que já existe no painel, use isto em vez de contar cartões;
   - `map`: campos sem o hash `name` (o `values` aceita o id numérico do campo como chave em card create,
     update-values, move, add-child (também no `linkField`) e register create/update; o kit traduz para o hash
     antes de gravar e id inexistente falha sem gravar nada; `map --full` mostra o hash).

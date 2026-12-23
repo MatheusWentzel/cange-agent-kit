@@ -65,6 +65,8 @@ import { registerFlowBuildStepRelationshipCommands } from "./commands/flow-build
 import { registerFlowGetCommand } from "./commands/flow-get.js";
 import { registerFlowQueryCommand } from "./commands/flow-query.js";
 import { registerFlowViewsListCommand } from "./commands/flow-views-list.js";
+import { registerActivityCardCommand, registerActivityFlowCommand } from "./commands/activity.js";
+import { registerIndicatorGetCommand, registerIndicatorListCommand } from "./commands/indicator.js";
 import { registerGuideCommand } from "./commands/guide.js";
 import { registerMapCommand } from "./commands/map.js";
 import { registerManifestCommand } from "./commands/manifest.js";
@@ -78,9 +80,11 @@ import { registerRegisterCreateCommand } from "./commands/register-create.js";
 import { registerRegisterEntriesCommand } from "./commands/register-entries.js";
 import { registerRegisterFormAnswerGetCommand } from "./commands/register-form-answer-get.js";
 import { registerRegisterGetCommand } from "./commands/register-get.js";
+import { registerRegisterStatementCommand } from "./commands/register-statement.js";
 import { registerRegisterUpdateCommand } from "./commands/register-update.js";
 import { registerStepFormCommand } from "./commands/step-form.js";
 import { registerTimeTrackingCreateCommand } from "./commands/time-tracking-create.js";
+import { registerTimeTrackingListCommand } from "./commands/time-tracking-list.js";
 
 export function createProgram(): Command {
   const program = new Command();
@@ -124,6 +128,7 @@ export function createProgram(): Command {
   const registerCommand = program.command("register").description("Operações de register");
   registerRegisterGetCommand(registerCommand);
   registerRegisterEntriesCommand(registerCommand);
+  registerRegisterStatementCommand(registerCommand);
   registerRegisterCreateCommand(registerCommand);
   registerRegisterUpdateCommand(registerCommand);
 
@@ -206,9 +211,23 @@ export function createProgram(): Command {
     .description("Operações de resposta de formulário de register");
   registerRegisterFormAnswerGetCommand(registerFormAnswerCommand);
 
+  const activityCommand = program
+    .command("activity")
+    .description("Atividades: o que mudou em um card e o que foi feito em um flow (leitura)");
+  registerActivityCardCommand(activityCommand);
+  registerActivityFlowCommand(activityCommand);
+
+  // Card #1352364: indicadores do painel do fluxo (só leitura).
+  const indicatorCommand = program
+    .command("indicator")
+    .description("Indicadores do painel de um flow (só leitura)");
+  registerIndicatorListCommand(indicatorCommand);
+  registerIndicatorGetCommand(indicatorCommand);
+
   const timeTrackingCommand = program
     .command("time-tracking")
     .description("Operações de time tracking");
+  registerTimeTrackingListCommand(timeTrackingCommand);
   registerTimeTrackingCreateCommand(timeTrackingCommand);
 
   const flowBuildCommand = program

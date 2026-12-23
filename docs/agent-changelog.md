@@ -2,6 +2,40 @@
 
 Este changelog é focado em quem mantém playbooks/agentes (Codex, Claude Code, etc.).
 
+## 2026-12-22
+
+### Movimentações de saldo do cadastro (card #1667679)
+
+- Novo `register statement --entry-id <e> [--field-id <f>] [--from] [--to]`, pela rota nova `GET /transaction/statement`.
+- **Por quê:** o agente via os cartões ligados ao registro, mas não somava entradas e saídas nem conferia o saldo do campo.
+- **Depende do back** com a rota nova: sem ela, o comando responde 404.
+- Marcador para o runner: a string `/transaction/statement` em `dist/contracts/registerStatement.js`.
+
+### Atividades do cartão e do fluxo (card #1667677)
+
+- Novos `activity card --card-id <c>` e `activity flow --flow-id <f> [--from] [--to]`, pela rota nova `GET /activity/summary`.
+- **Por quê:** o agente só conhecia passagens de etapa e comentários; não sabia quem alterou um campo nem resumia o dia do fluxo.
+- Quem não administra o fluxo recebe o resumo dos cartões que vê, com o aviso em `escopo`.
+- **Depende do back** com a rota nova: sem ela, os dois comandos respondem 404.
+- Marcador para o runner: a string `/activity/summary` em `dist/contracts/activity.js`.
+
+### Horas lançadas no cartão (card #1604641)
+
+- Novo `time-tracking list --card-id <c> [--flow-id <f>]`: total, por pessoa, por etapa, em andamento e os 60 lançamentos
+  mais recentes. `time-tracking create` não muda.
+- **Por quê:** nenhum agente lia as horas; quem perguntava precisava abrir o cartão e somar.
+- Marcador para o runner: a string `listTimeTrackingByCard` em `dist/contracts/timeTracking.js`.
+
+### Indicadores do painel (card #1352364)
+
+- Novos `indicator list --flow-id <f>` e `indicator get --flow-id <f> --hash <h>`: os indicadores da aba Painel e o valor
+  de um deles, com o mesmo cálculo, o mesmo filtro salvo e a mesma opção de arquivados da tela.
+- "N primeiros" e linha acumulada seguem a regra do front; `unsupported: true` nunca vira zero.
+- `/panel/data-element/v2` entra nas leituras via POST do `CANGE_FORCE_DRY_RUN`.
+- **Por quê:** o agente contava cartões na mão e o número não batia com o painel.
+- Depende do back do card #1352363 (sem ele, o cálculo responde 403 para o agente).
+- Marcador para o runner: a string `getIndicator` em `dist/contracts/indicators.js`.
+
 ## 2026-12-19
 
 ### Conversa de WhatsApp do cartão (card #1647180)

@@ -140,6 +140,18 @@ Convenção (também exposta em `manifest.envelopeConvention` e no `--help` de c
   - Busca priorizando V2, aceita **visualização salva** e busca textual (scope `flow` automático sem view).
 - `pnpm cli flow views list --flow-id <id> [--include-schema]`
   - Lista as **visualizações (views salvas)** do flow com resumo de filtros/colunas/ordenação (usar `.views`; `raw` é pesado).
+- `pnpm cli activity card --card-id <id> [--flow-id <id>]`
+  - O que mudou no cartão (`GET /activity/summary` com `card_id`): totais por tipo e pessoa, automações por situação e os 100 eventos mais recentes, com os mesmos eventos da aba Atividades. Lê o cartão antes: sem acesso é erro.
+- `pnpm cli activity flow --flow-id <id> [--from <aaaa-mm-dd>] [--to <aaaa-mm-dd>]`
+  - O que foi feito no fluxo no período (padrão: hoje, dia de Brasília). Administrador do fluxo recebe tudo; os demais papéis, só os eventos dos cartões que veem, com o aviso em `escopo`. O plano pode reduzir o período: vale `periodo.aplicado`.
+- `pnpm cli register statement --entry-id <id> [--field-id <id>] [--from <aaaa-mm-dd>] [--to <aaaa-mm-dd>]`
+  - Movimentações de saldo de um registro (`GET /transaction/statement`), por campo: `saldo_do_campo`, `saldo_do_extrato`, `diferenca`, entradas, saídas, `por_dia` e as 60 mais recentes com o saldo depois de cada uma. Quando alguma saída fica fora das 60, `saidas_por_cartao` traz as saídas do período por cartão de origem, da maior para a menor, e `outras_saidas` soma o que passou de 60 cartões. Exige acesso direto ao cadastro (404 igual ao de inexistente). Cartão de origem que quem pede não vê sai como "Cartão que você não acessa".
+- `pnpm cli time-tracking list --card-id <id> [--flow-id <id>]`
+  - Horas lançadas no cartão (`GET /time-tracking/by-card`): `{ cardId, flowId, title, total{seconds, time}, entriesTotal, byPerson[], byStep[], running[], warning?, entries[], note? }`. Totais = soma de `duration` (segundos) dos concluídos, como a tela; `running` fica à parte; `entries` = 60 mais recentes. Só nomes de pessoas. Lê o cartão antes (a rota devolve `[]` tanto sem acesso quanto sem horas).
+- `pnpm cli indicator list --flow-id <id>`
+  - Indicadores do painel do flow (`GET /panel/by-flow`): `{ flowId, total, panels[{id, name, hasFilter, includesArchived, indicators[{hash, title, type}]}], message? }`. Página incorporada (`EMBED`) não entra. Sem painel: `total: 0` e `message`.
+- `pnpm cli indicator get --flow-id <id> --hash <hash>`
+  - Valor de um indicador (`POST /panel/data-element/v2`, leitura), com o filtro salvo (`schema_view`) e os arquivados (`isWithArchived`) do painel, como a tela: `{ flowId, panel, hash, title, type, filterApplied, includesArchived, engine, unsupported, total, rows[], unit?, topLimit?, message?, warning?, note? }`. Gráfico: `rows[{label, series?, value}]` na ordem da tela, com o "N primeiros" (`topLimit`) e a linha acumulada aplicados. Tabela dinâmica: `rowsBy`, `columnsBy?`, `columns?`, `values` e `rows[{row, values}]`. Saída até 100 linhas e 24 colunas (`warning`). `unsupported: true` = não dá para calcular neste fluxo (não é zero). Depende do back do card #1352363.
 - `pnpm cli comment list --flow-id <id> --card-id <id> [--full]`
   - Default é digest: `{ summaries[], total }` com `description` capada em 800 chars (marcador ensina o caminho de volta). `--full` devolve `{raw, summaries[], total}` com o teor COMPLETO (pesado — comentários com transcrição chegam a 100KB+). `--summary-only` é legado (o digest já é o default). `--flow-id` defaulta de `CANGE_CARD_FLOW_ID`; sem ele, o kit descobre o fluxo pelo número do cartão (`GET /card/locate`, saída com `resolved`).
 - `pnpm cli card emails --card-id <id> [--flow-id <id>] [--limit <n>] [--email-id <id>]`

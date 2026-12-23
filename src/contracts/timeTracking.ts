@@ -1,6 +1,7 @@
 import { CangeValidationError } from "../client/errors.js";
 import type { CangeClient } from "../client/http.js";
-import { createTimeTrackingPayloadSchema } from "../schemas/timeTracking.js";
+import { toNumber } from "../schemas/common.js";
+import { createTimeTrackingPayloadSchema, listTimeTrackingParamsSchema } from "../schemas/timeTracking.js";
 
 export interface TimeTrackingContracts {
   createTimeTracking: (input: {
@@ -15,6 +16,8 @@ export interface TimeTrackingContracts {
     title?: string;
     description?: string;
   }) => Promise<{ raw: unknown }>;
+  /** Lançamentos de um cartão (`GET /time-tracking/by-card`). Sem acesso ao cartão a rota devolve `[]`. */
+  listTimeTrackingByCard: (input: { cardId: number | string; flowId: number | string }) => Promise<{ raw: unknown }>;
 }
 
 export function createTimeTrackingContracts(client: CangeClient): TimeTrackingContracts {
@@ -42,6 +45,19 @@ export function createTimeTrackingContracts(client: CangeClient): TimeTrackingCo
         }
       });
 
+      return { raw };
+    },
+
+    async listTimeTrackingByCard(input) {
+      const parsed = listTimeTrackingParamsSchema.safeParse(input);
+      if (!parsed.success) {
+        throw new CangeValidationError("Parâmetros inválidos para listTimeTrackingByCard.", {
+          details: parsed.error.format()
+        });
+      }
+      const raw = await client.get<unknown>("/time-tracking/by-card", {
+        query: { card_id: toNumber(parsed.data.cardId), flow_id: toNumber(parsed.data.flowId) }
+      });
       return { raw };
     }
   };
