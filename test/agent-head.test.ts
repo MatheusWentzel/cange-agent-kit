@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -619,6 +620,8 @@ describe("cange agent head / doc / propose (CLI)", () => {
     await writeFile(learning, "Resumo semanal sai às segundas.", "utf8");
     const fetchMock = mockFetchSequence([
       { body: { ...PROPOSAL_CREATED, kind: "aprendizado" }, status: 201 },
+      // Playbook sem --base-sha: antes de criar, o kit confere no índice que a etapa está vazia.
+      { body: { ...HEAD_WITH_INDEX, head_index: { ...HEAD_WITH_INDEX.head_index, playbooks: [] } } },
       { body: { ...PROPOSAL_CREATED, kind: "playbook", proposal_id: 43, approval_id: 43 }, status: 201 }
     ]);
 
@@ -633,7 +636,7 @@ describe("cange agent head / doc / propose (CLI)", () => {
       "agent", "head", "propose", "--kind", "playbook", "--name", "Rotina", "--step-ref", "automation",
       "--file", learning, "--reason", "pediram um playbook"
     ]);
-    expect(lastBody(fetchMock, 1)).toEqual({
+    expect(lastBody(fetchMock, 2)).toEqual({
       kind: "playbook",
       name: "Rotina",
       content: "Resumo semanal sai às segundas.",
@@ -1383,17 +1386,178 @@ describe("cange agent head / doc / propose (CLI)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("árvore do CLI: agent head (leitura) com doc e propose; propose marcado como escrita", () => {
+  // ---- card 1675879: ler um playbook e mudar o que já existe ----
+
+  const sha = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
+  const withPlaybook = (content: string | null) => ({
+    ...HEAD_WITH_INDEX,
+    playbook: content === null ? null : { title: "Rotina", version: 2, content }
+  });
+  const propose = (...args: string[]) => run(["agent", "head", "propose", ...args, "--reason", "Ana pediu"]);
+
+  it("agent head playbook: grava o texto exato (acento, \\r\\n, espaço no fim) e imprime só o resumo com o sha256", async () => {
+    const content = "\ufeff  1. Ação\r\n2. não pule: é ç 日本\r\n\r\n  ";
+    const fetchMock = mockFetchSequence([{ body: withPlaybook(content) }]);
+    const out = join(dir, "novo", "playbook.md");
+
+    await run(["agent", "head", "playbook", "--step-ref", "automation", "--out", out]);
+
+    expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/agent\/164\/head\?step_ref=automation&index=1$/);
+    expect((await readFile(out)).equals(Buffer.from(content, "utf8"))).toBe(true);
+    expect(JSON.parse(stdout.join(""))).toEqual({
+      stepRef: "automation", title: "Rotina", version: 2, bytes: Buffer.byteLength(content, "utf8"), sha256: sha(content), out
+    });
+  });
+
+  it("agent head playbook: --agent-id chega pelo comando pai", async () => {
+    const fetchMock = mockFetchSequence([{ body: withPlaybook("x") }]);
+    await run(["agent", "head", "playbook", "--step-ref", "flow316:2", "--out", join(dir, "p.md"), "--agent-id", "7"]);
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("/agent/7/head?step_ref=flow316%3A2");
+  });
+
+  it("agent head playbook sem playbook na etapa: exit 2 com as etapas que têm, sem criar o arquivo", async () => {
+    mockFetchSequence([{ body: withPlaybook(null) }]);
+    const out = join(dir, "nada.md");
+    await run(["agent", "head", "playbook", "--step-ref", "chat", "--out", out]);
+    expect(process.exitCode).toBe(EXIT_CODES.USAGE);
+    expect(stderr.join("")).toContain("Etapas com playbook: automation (Rotina)");
+    await expect(access(out)).rejects.toThrow();
+  });
+
+  it("agent head playbook com --step-ref inválido: exit 2, sem chamar a API", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    await run(["agent", "head", "playbook", "--step-ref", "cobranca", "--out", join(dir, "p.md")]);
+    expect(process.exitCode).toBe(EXIT_CODES.USAGE);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("propose documento: manda id, sha e o texto como está no arquivo; a saída traz o alvo", async () => {
+    const file = join(dir, "fretes.md");
+    const content = "# Fretes\r\n- Sul: 7 dias\n\n";
+    await writeFile(file, content, "utf8");
+    const target = { doc_key: "memory:d1", doc_id: "d1", name: "Tabela de fretes", exists: true };
+    const fetchMock = mockFetchSequence([{ body: { ...PROPOSAL_CREATED, kind: "documento", target }, status: 201 }]);
+
+    await propose("--kind", "documento", "--id", "d1", "--base-sha", "A".repeat(64), "--file", file);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(lastBody(fetchMock)).toEqual({ kind: "documento", doc_id: "d1", base_sha: "a".repeat(64), content, reason: "Ana pediu" });
+    expect(JSON.parse(stdout.join(""))).toMatchObject({ kind: "documento", target: { docId: "d1", name: "Tabela de fretes", exists: true } });
+  });
+
+  it("propose documento: flags que faltam ou não valem dão exit 2, inclusive no dry-run, sem chamar a API", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const base = ["--kind", "documento", "--file", skeletonPath];
+    const ok = [...base, "--id", "d1", "--base-sha", "a".repeat(64)];
+    const cases: Array<[string[], string]> = [
+      [[...base, "--base-sha", "a".repeat(64)], "--id é obrigatório"],
+      [[...base, "--id", "d1"], "--base-sha é obrigatório"],
+      [[...base, "--id", "d1", "--base-sha", "abc"], "sha256 da leitura"],
+      [[...base, "--id", "../x", "--base-sha", "a".repeat(64)], "--id do documento inválido"],
+      [[...ok, "--name", "n"], "--name não vale"],
+      [[...ok, "--description", "d"], "--description não vale"],
+      [[...ok, "--step-ref", "chat"], "--step-ref não vale"],
+      [[...ok, "--from-artifact", "3"], "--from-artifact só vale"],
+      [[...ok, "--field", "escopo"], "--field e --mode só valem"],
+      [[...ok, "--mode", "substituir"], "--field e --mode só valem"],
+      [[...ok, "--section", "x"], "--section só vale"],
+      [["--kind", "aprendizado", "--file", skeletonPath, "--id", "d1"], "--id só vale"],
+      [["--kind", "aprendizado", "--file", skeletonPath, "--base-sha", "a".repeat(64)], "--base-sha só vale"]
+    ];
+    for (const [args, message] of cases) {
+      for (const extra of [[], ["--dry-run"]]) {
+        stdout.length = 0;
+        stderr.length = 0;
+        process.exitCode = undefined;
+        await propose(...args, ...extra);
+        expect(process.exitCode, args.join(" ")).toBe(EXIT_CODES.USAGE);
+        expect(stdout.join("") + stderr.join("")).toContain(message);
+      }
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("propose playbook que já existe: sem --base-sha manda ler (nada enviado); com --base-sha manda o sha", async () => {
+    const fetchMock = mockFetchSequence([
+      { body: HEAD_WITH_INDEX },
+      { body: { ...PROPOSAL_CREATED, kind: "playbook" }, status: 201 }
+    ]);
+    const args = ["--kind", "playbook", "--step-ref", "automation", "--file", skeletonPath];
+    await propose(...args);
+    expect(process.exitCode).toBe(EXIT_CODES.USAGE);
+    expect(stderr.join("")).toContain("cange agent head playbook --step-ref automation");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    process.exitCode = undefined;
+    await propose(...args, "--base-sha", "b".repeat(64));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(lastBody(fetchMock, 1)).toMatchObject({ kind: "playbook", step_ref: "automation", base_sha: "b".repeat(64) });
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("propose playbook --dry-run sem --base-sha só avisa, sem chamar a API; documento aceita --then", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    await propose("--kind", "playbook", "--step-ref", "automation", "--file", skeletonPath, "--dry-run");
+    expect(JSON.parse(stdout.join(""))).toMatchObject({ ok: true, note: expect.stringContaining("Sem --base-sha só dá para CRIAR") });
+    stdout.length = 0;
+    process.env.RUNNER_CHAT_SESSION_ID = "9";
+    await propose("--kind", "documento", "--id", "d1", "--base-sha", "a".repeat(64), "--file", skeletonPath, "--then", "terminar o resumo", "--dry-run");
+    expect(JSON.parse(stdout.join(""))).toMatchObject({ ok: true, kind: "documento", docId: "d1", then: "terminar o resumo" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("recusas novas trazem o próximo passo; LEARNINGS_FULL manda ler e propor menor", async () => {
+    const cases: Array<[string, number, string]> = [
+      ["HEAD_BASE_CHANGED", 409, "Leia de novo"],
+      ["BASE_SHA_REQUIRED", 422, "--base-sha"],
+      ["DOC_NOT_FOUND", 404, "docs[]"],
+      ["DOC_NOT_EDITABLE", 422, "aba Cabeça"],
+      ["EDIT_REQUIRES_HUMAN_REQUEST", 422, "Não insista"],
+      ["LEARNINGS_FULL", 422, "Se a pessoa pedir, leia o arquivo e proponha uma versão mais curta com --kind documento."]
+    ];
+    for (const [code, status, hint] of cases) {
+      vi.restoreAllMocks();
+      const printed: string[] = [];
+      vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+        printed.push(String(chunk));
+        return true;
+      });
+      mockFetchSequence([{ status, body: { status: "error", message: "Recusado.", complement: { code } } }]);
+      await propose("--kind", "documento", "--id", "d1", "--base-sha", "a".repeat(64), "--file", skeletonPath);
+      const err = JSON.parse(printed.join(""));
+      expect(err).toMatchObject({ code, status });
+      expect(err.message).toContain(hint);
+    }
+  });
+
+  it("back antigo: 400 no kind vira aviso claro; 400 por outro motivo mantém a mensagem", async () => {
+    const zod = (path: string) => ({
+      status: 400,
+      body: { status: "error", message: "Erro na validação do schema da API", complement: { name: "ZodError", issues: [{ path: [path], message: "x" }] } }
+    });
+    mockFetchSequence([zod("kind"), zod("content")]);
+    const args = ["--kind", "documento", "--id", "d1", "--base-sha", "a".repeat(64), "--file", skeletonPath];
+    await propose(...args);
+    expect(JSON.parse(stderr.join("")).message).toBe("Esta versão do Cange ainda não aceita editar arquivos da cabeça. Nada foi proposto.");
+    expect(process.exitCode).toBe(EXIT_CODES.API);
+    stderr.length = 0;
+    await propose(...args);
+    expect(JSON.parse(stderr.join("")).message).toContain("Erro na validação");
+  });
+
+  it("árvore do CLI: agent head (leitura) com doc, playbook e propose; propose marcado como escrita", () => {
     type Cmd = { name(): string; commands: readonly Cmd[] };
     const program = createProgram() as unknown as Cmd;
     const agent = program.commands.find((c) => c.name() === "agent");
     const head = agent?.commands.find((c) => c.name() === "head");
-    expect(head?.commands.map((c) => c.name()).sort()).toEqual(["doc", "propose"]);
+    expect(head?.commands.map((c) => c.name()).sort()).toEqual(["doc", "playbook", "propose"]);
     const propose = head!.commands.find((c) => c.name() === "propose")!;
     expect(getCommandMeta(propose as never)?.mutates).toBe(true);
     expect(getCommandMeta(head as never)?.mutates).toBeUndefined();
     // Rodada 7: o runner liga a receita de identidade quando o propose tem --field e --mode.
     const longs = (propose as unknown as { options: Array<{ long?: string }> }).options.map((o) => o.long);
-    expect(longs).toEqual(expect.arrayContaining(["--field", "--mode", "--section", "--secao", "--then"]));
+    expect(longs).toEqual(expect.arrayContaining(["--field", "--mode", "--section", "--secao", "--then", "--id", "--base-sha"]));
+    // Card 1675879: `playbook` é leitura (o gate do runner não conta como escrita).
+    expect(getCommandMeta(head!.commands.find((c) => c.name() === "playbook") as never)?.mutates).toBeUndefined();
   });
 });

@@ -11,8 +11,11 @@ import { nextTaskIssue } from "../contracts/continuation.js";
  * `HEAD_PROPOSAL_LIMITS` e `PLAYBOOK_STEP_REF_RE`): o kit recusa antes de chamar a
  * API o que o back recusaria com 422, com a mesma frase de flag. O back continua
  * sendo a autoridade (lint de segredo, script, CPF/CNPJ e dado de cliente é só lá).
+ *
+ * Card 1675879: `documento` corrige ou enxuga um arquivo que JÁ existe na cabeça
+ * (inclusive aprendizados.md), a partir da leitura (`doc_id` + `base_sha`).
  */
-export const HEAD_PROPOSAL_KINDS = ["modelo", "aprendizado", "playbook", "identidade"] as const;
+export const HEAD_PROPOSAL_KINDS = ["modelo", "aprendizado", "playbook", "documento", "identidade"] as const;
 export type HeadProposalKind = (typeof HEAD_PROPOSAL_KINDS)[number];
 
 /**
@@ -138,6 +141,8 @@ export const HEAD_PROPOSAL_LIMITS = {
   reasonMaxChars: 2_000,
   modeloMaxBytes: 30 * 1024,
   playbookMaxBytes: 30 * 1024,
+  /** Corpo do `documento`. O teto do arquivo (e o caso de quem já passa dele) é do back. */
+  documentMaxBytes: 60 * 1024,
   learningEntryMaxBytes: 4 * 1024,
   /** Identidade: teto por coluna (TEXT, 64 KB). O back confere o texto DEPOIS da mudança. */
   identityMaxBytes: 65_535,
@@ -150,6 +155,9 @@ export const PLAYBOOK_STEP_REF_RE = /^(automation|chat|flow\d+:\d+)$/;
 
 /** Id de doc da cabeça (mesmo formato que o back aceita em `/agent/:id/head/doc/:docId`). */
 export const HEAD_DOC_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** sha256 em hexadecimal: o `sha256` que `agent head doc` e `agent head playbook` devolvem. */
+export const HEAD_BASE_SHA_RE = /^[a-f0-9]{64}$/i;
 
 function byteLength(text: string): number {
   return Buffer.byteLength(text ?? "", "utf8");
@@ -167,6 +175,10 @@ export const proposeHeadChangeInputSchema = z
     description: z.string().optional(),
     content: z.string(),
     stepRef: z.string().optional(),
+    /** Só em `documento`: id do arquivo no índice (`--id`). */
+    docId: z.string().optional(),
+    /** `documento` (obrigatório) e `playbook`: sha256 do texto lido antes de editar (`--base-sha`). */
+    baseSha: z.string().optional(),
     reason: z.string(),
     sourceArtifactId: z.number().int().positive().optional(),
     /** Só em `identidade`: missao|escopo|politicas|regras (aceita com acento e o nome do back). */
@@ -206,6 +218,29 @@ export const proposeHeadChangeInputSchema = z
     } else if (value.kind === "aprendizado") {
       if (bytes > L.learningEntryMaxBytes) {
         issue("content", `um aprendizado tem no máximo ${L.learningEntryMaxBytes / 1024} KB (${Math.ceil(bytes / 1024)} KB): resuma em poucas linhas`);
+      }
+    } else if (value.kind === "documento") {
+      if (!value.docId?.trim()) {
+        issue("docId", "--id é obrigatório no documento: o id do arquivo em docs[] do `cange agent head`");
+      } else if (!HEAD_DOC_ID_RE.test(value.docId.trim())) {
+        issue("docId", "--id do documento inválido (letras, números, _ e -, até 64)");
+      }
+      if (value.baseSha === undefined) {
+        issue("baseSha", "--base-sha é obrigatório no documento: o sha256 que o `cange agent head doc` devolveu na leitura");
+      }
+      if (bytes > L.documentMaxBytes) {
+        issue("content", `o texto passa de ${L.documentMaxBytes / 1024} KB (${Math.ceil(bytes / 1024)} KB): deixe o arquivo menor`);
+      }
+      const extras = [
+        value.name !== undefined ? "--name" : null,
+        value.description !== undefined ? "--description" : null,
+        value.stepRef !== undefined ? "--step-ref" : null
+      ].filter((flag): flag is string => flag !== null);
+      if (extras.length > 0) {
+        issue(
+          value.name !== undefined ? "name" : value.description !== undefined ? "description" : "stepRef",
+          `${extras.join(", ")} não vale para --kind documento: a proposta troca só o texto do arquivo do --id`
+        );
       }
     } else if (value.kind === "identidade") {
       if (value.field === undefined || !value.field.trim()) {
@@ -259,6 +294,16 @@ export const proposeHeadChangeInputSchema = z
         issue("content", `o playbook passa de ${L.playbookMaxBytes / 1024} KB (${Math.ceil(bytes / 1024)} KB)`);
       }
     }
+    if (value.docId !== undefined && value.kind !== "documento") {
+      issue("docId", "--id só vale para --kind documento");
+    }
+    if (value.baseSha !== undefined) {
+      if (value.kind !== "documento" && value.kind !== "playbook") {
+        issue("baseSha", "--base-sha só vale para --kind documento ou playbook");
+      } else if (!HEAD_BASE_SHA_RE.test(value.baseSha.trim())) {
+        issue("baseSha", "--base-sha precisa ser o sha256 da leitura (64 caracteres de 0 a 9 e a a f)");
+      }
+    }
     if (value.sourceArtifactId !== undefined && value.kind !== "modelo") {
       issue("sourceArtifactId", "--from-artifact só vale para --kind modelo");
     }
@@ -282,4 +327,9 @@ export const getAgentHeadParamsSchema = z.object({
 export const getAgentHeadDocParamsSchema = z.object({
   agentId: z.number().int().positive(),
   docId: z.string().regex(HEAD_DOC_ID_RE, "id do doc inválido (letras, números, _ e -, até 64)")
+});
+
+export const getAgentHeadPlaybookParamsSchema = z.object({
+  agentId: z.number().int().positive(),
+  stepRef: z.string().regex(PLAYBOOK_STEP_REF_RE, "step_ref inválido: automation, chat ou flow<id>:<etapa>")
 });
