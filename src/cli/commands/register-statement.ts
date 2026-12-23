@@ -21,9 +21,9 @@ export function registerRegisterStatementCommand(registerCommand: Command): void
 
   annotateCommand(command, {
     envelope:
-      "{ registro{id, cadastro}, situacao?, aviso?, campos[{campo, saldo_do_campo, saldo_do_extrato, diferenca, divergencia?, saldo_antes_do_periodo?, saldo_no_fim_do_periodo?, entradas, saidas, total_movimentacoes, por_dia[], movimentacoes[{quando, tipo, valor, saldo, quem, cartao, descricao?}], ha_mais}] }",
+      "{ registro{id, cadastro}, situacao?, aviso?, campos[{campo, saldo_do_campo, saldo_do_extrato, diferenca, divergencia?, saldo_antes_do_periodo?, saldo_no_fim_do_periodo?, entradas, saidas, total_movimentacoes, saidas_por_cartao?[{cartao, saidas, lancamentos?, ultima}], outras_saidas?{cartoes, valor}, por_dia[], movimentacoes[{quando, tipo, valor, saldo, quem, cartao, descricao?}], ha_mais}] }",
     fieldsLocation:
-      "os totais contam o período inteiro; `movimentacoes` traz as 60 mais recentes de cada campo. `divergencia` = o campo não bate com o extrato: diga a frase, sem afirmar a causa. `campos: []` com `situacao` = o saldo não foi calculado: não estime",
+      "os totais contam o período inteiro; `movimentacoes` traz as 60 mais recentes de cada campo. Se alguma saída ficar fora delas, `saidas_por_cartao` traz as saídas do período por cartão de origem, da maior para a menor (até 60; o resto somado em `outras_saidas`). `aviso` = as listas não trazem tudo: use --field-id ou um período menor. `divergencia` = o campo não bate com o extrato: diga a frase, sem afirmar a causa. `campos: []` com `situacao` = o saldo não foi calculado: não estime",
     example: "register statement --entry-id 3068602 --from 2026-12-01"
   });
 }

@@ -230,7 +230,7 @@ export const JOURNEYS: Journey[] = [
       "cange register entries --register-id <r> — lê as entradas (roteia engine v1/v2 sozinho; use `--search` para filtrar). `fieldTitles` lista todos os campos do cadastro: campo que não aparece na entrada está VAZIO.",
       "cange register entries --register-id <r> --fields \"<título>,<título>\" (só esses campos, na ordem, null quando vazio).",
       "cange register entries --entry-id <id> (uma entrada com todos os campos, null = vazio; o cadastro sai da entrada).",
-      "Saldo de um registro (por que o estoque caiu, o saldo está certo?): cange register statement --entry-id <id> [--field-id <f>] [--from <aaaa-mm-dd>] [--to <aaaa-mm-dd>]. Use os totais prontos. Se vier `divergencia`, diga a frase sem afirmar a causa; se vier `situacao`, o saldo não foi calculado: diga isso, sem estimar."
+      "Saldo de um registro (por que o estoque caiu, o saldo está certo?): cange register statement --entry-id <id> [--field-id <f>] [--from <aaaa-mm-dd>] [--to <aaaa-mm-dd>]. Use os totais prontos. Para dizer por que caiu, use `saidas_por_cartao` (vem quando a lista não traz todas as saídas). Se vier `aviso`, há mais: peça um campo ou um período menor. Se vier `divergencia`, diga a frase sem afirmar a causa; se vier `situacao`, o saldo não foi calculado: diga isso, sem estimar."
     ],
     pitfall: "O valor solto não vira id: `register entries 183` é erro; use --register-id 183 (ou --entry-id para uma entrada)."
   }
