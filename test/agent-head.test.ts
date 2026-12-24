@@ -1528,6 +1528,27 @@ describe("cange agent head / doc / propose (CLI)", () => {
     }
   });
 
+  it("proposta pendente não impede outra: o índice diz isso e a criação traz o número da que já havia", async () => {
+    mockFetchSequence([{ body: HEAD_WITH_INDEX }]);
+    await run(["agent", "head"]);
+    const index = JSON.parse(stdout.join("")) as { note: string };
+    expect(index.note).toContain("isso NÃO impede propor outra sobre o texto atual");
+    expect(index.note).not.toContain("não repita uma que já está pendente");
+    for (const [ids, has] of [[[454, 453], true], [[], false], [undefined, false]] as Array<[number[] | undefined, boolean]>) {
+      vi.restoreAllMocks();
+      const printed: string[] = [];
+      vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+        printed.push(String(chunk));
+        return true;
+      });
+      mockFetchSequence([{ status: 201, body: { ...PROPOSAL_CREATED, kind: "documento", ...(ids ? { other_pending_ids: ids } : {}) } }]);
+      await propose("--kind", "documento", "--id", "d1", "--base-sha", "a".repeat(64), "--file", skeletonPath);
+      const out = JSON.parse(printed.join("")) as { note: string; otherPendingIds?: number[] };
+      expect(out.note.includes("(#454, #453): diga o número à pessoa e que, aprovada uma, a outra precisa ser refeita")).toBe(has);
+      expect(out.otherPendingIds).toEqual(has ? ids : undefined);
+    }
+  });
+
   it("recusas novas trazem o próximo passo; LEARNINGS_FULL manda ler e propor menor", async () => {
     const cases: Array<[string, number, string]> = [
       ["HEAD_BASE_CHANGED", 409, "Leia de novo"],

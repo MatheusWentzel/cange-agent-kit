@@ -414,7 +414,7 @@ export function registerAgentHeadCommands(agentCommand: Command): void {
             ? "O dono desligou o auto-aperfeiçoamento: não proponha mudanças."
             : "Para mudar a cabeça (salvar, corrigir ou remover): leia o texto atual e use `cange agent head propose`; vale só depois que o dono aprovar.",
           index.pendingProposals.length > 0
-            ? "Há propostas aguardando o dono: não repita uma que já está pendente."
+            ? "Há propostas aguardando o dono (pendingProposals): isso NÃO impede propor outra sobre o texto atual. Diga à pessoa o número da pendente e que, aprovada uma, a outra precisa ser refeita. Só não proponha de novo a MESMA mudança."
             : ""
         ].filter(Boolean);
         return {
@@ -778,6 +778,11 @@ export function registerAgentHeadCommands(agentCommand: Command): void {
                 : `Não se aprova nesta conversa: diga ao usuário que você enviou para a aba Aprovações de ${approver}. `) +
             `A mudança só vale depois que o dono aprovar: ` +
             "diga ao usuário que você PEDIU a aprovação (nunca que já salvou). Não espere a decisão nem repita o comando.";
+        const otherPendingNote =
+          !result.deduped && result.otherPendingIds.length > 0
+            ? ` Já havia outra proposta pendente para o mesmo texto (${result.otherPendingIds.map((id) => `#${id}`).join(", ")}): ` +
+              "diga o número à pessoa e que, aprovada uma, a outra precisa ser refeita."
+            : "";
         return {
           proposalId: result.proposalId,
           approvalId: result.approvalId,
@@ -792,9 +797,10 @@ export function registerAgentHeadCommands(agentCommand: Command): void {
           bytes: result.bytes,
           flags: result.flags,
           contentSha: result.contentSha,
+          ...(result.otherPendingIds.length > 0 ? { otherPendingIds: result.otherPendingIds } : {}),
           ...(fromArtifact ? { fromArtifact } : {}),
           ...continuationFields(result.deduped, result.continuation),
-          note: `${note}${flagsNote}${continuationText(result.deduped, result.continuation)}`
+          note: `${note}${otherPendingNote}${flagsNote}${continuationText(result.deduped, result.continuation)}`
         };
       })
     );

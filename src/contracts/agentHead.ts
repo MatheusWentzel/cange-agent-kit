@@ -127,6 +127,8 @@ export interface HeadProposalResult {
   inlineAllowed: boolean | null;
   /** Rodada 7: quem pediu na conversa é aprovador do agente (só na criação). null = não veio. */
   requesterCanApprove: boolean | null;
+  /** Card 1675879: outras propostas pendentes sobre o MESMO texto (vazio = nenhuma ou back sem o campo). */
+  otherPendingIds: number[];
   /**
    * Rodada 7: só em `identidade`; campo e modo no nome do KIT (pt). `section` (A1 do
    * E2E) = o título como está no texto, onde o acréscimo entra; null = fim do texto.
@@ -445,6 +447,7 @@ export function normalizeProposalResult(raw: unknown): HeadProposalResult {
     contentSha: stringOrNull(r.content_sha),
     inlineAllowed: typeof r.inline_allowed === "boolean" ? r.inline_allowed : null,
     requesterCanApprove: typeof r.requester_can_approve === "boolean" ? r.requester_can_approve : null,
+    otherPendingIds: Array.isArray(r.other_pending_ids) ? r.other_pending_ids.filter((id): id is number => typeof id === "number") : [],
     identity,
     continuation: continuationEchoFromApi(r.continuation)
   };
