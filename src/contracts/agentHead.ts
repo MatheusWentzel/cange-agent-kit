@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
+
 import { CangeValidationError } from "../client/errors.js";
 import type { CangeClient } from "../client/http.js";
 import { continuationEchoFromApi, normalizeNextTask, type ContinuationEcho } from "./continuation.js";
 import {
   getAgentHeadDocParamsSchema,
   getAgentHeadParamsSchema,
+  getAgentHeadPlaybookParamsSchema,
   HEAD_IDENTITY_FIELD_LABELS,
   HEAD_IDENTITY_FIELD_TO_API,
   HEAD_IDENTITY_MODE_TO_API,
@@ -27,6 +30,8 @@ import {
  *    kit: o `composed_markdown` já está no prompt do run e um modelo tem até 30 KB.
  *  - `getAgentHeadDoc`: GET /agent/:id/head/doc/:docId → UM arquivo inteiro (o
  *    comando grava no `--out`).
+ *  - `getAgentHeadPlaybook`: a mesma rota do índice com o `step_ref` pedido → o texto
+ *    do playbook vigente daquela etapa, sem mudar nenhum byte, com o sha256 dele.
  *  - `proposeHeadChange`: POST /agent-head-proposal → cria o PEDIDO de aprovação
  *    no servidor (o agente sai do token). Nada muda na cabeça sem o dono aprovar.
  *    Rodada 7: `kind 'identidade'` (missão, escopo, políticas, regras) manda
@@ -95,6 +100,15 @@ export interface AgentHeadDoc {
   sha256: string | null;
 }
 
+export interface AgentHeadPlaybook {
+  agentId: number;
+  stepRef: string;
+  /** null = a etapa não tem playbook ativo. */
+  playbook: { title: string | null; version: number | null; content: string; bytes: number; sha256: string } | null;
+  /** Etapas que têm playbook (null = back sem `head_index`). */
+  playbooks: HeadIndexPlaybook[] | null;
+}
+
 export interface HeadProposalResult {
   proposalId: number | null;
   approvalId: number | null;
@@ -113,6 +127,8 @@ export interface HeadProposalResult {
   inlineAllowed: boolean | null;
   /** Rodada 7: quem pediu na conversa é aprovador do agente (só na criação). null = não veio. */
   requesterCanApprove: boolean | null;
+  /** Card 1675879: outras propostas pendentes sobre o MESMO texto (vazio = nenhuma ou back sem o campo). */
+  otherPendingIds: number[];
   /**
    * Rodada 7: só em `identidade`; campo e modo no nome do KIT (pt). `section` (A1 do
    * E2E) = o título como está no texto, onde o acréscimo entra; null = fim do texto.
@@ -132,6 +148,7 @@ export const READ_MODEL_COMMAND = "cange agent head doc --id <id> --out <arquivo
 export interface AgentHeadContracts {
   getAgentHead: (input: { agentId: number; stepRef?: string }) => Promise<AgentHeadIndex & { raw: unknown }>;
   getAgentHeadDoc: (input: { agentId: number; docId: string }) => Promise<AgentHeadDoc & { raw: unknown }>;
+  getAgentHeadPlaybook: (input: { agentId: number; stepRef: string }) => Promise<AgentHeadPlaybook & { raw: unknown }>;
   proposeHeadChange: (input: ProposeHeadChangeInput) => Promise<HeadProposalResult & { raw: unknown }>;
 }
 
@@ -171,6 +188,35 @@ export function createAgentHeadContracts(client: CangeClient): AgentHeadContract
         content,
         bytes: numberOrNull(doc.bytes) ?? Buffer.byteLength(content, "utf8"),
         sha256: stringOrNull(doc.sha256)
+      };
+    },
+
+    async getAgentHeadPlaybook(input) {
+      const parsed = getAgentHeadPlaybookParamsSchema.safeParse(input);
+      if (!parsed.success) {
+        throw new CangeValidationError("Parâmetros inválidos para getAgentHeadPlaybook.", { details: parsed.error.format() });
+      }
+      const raw = await client.get<unknown>(`/agent/${parsed.data.agentId}/head`, {
+        query: { step_ref: parsed.data.stepRef, index: 1 }
+      });
+      const playbook = record(record(raw).playbook);
+      const content = typeof playbook.content === "string" ? playbook.content : null;
+      return {
+        raw,
+        agentId: parsed.data.agentId,
+        stepRef: parsed.data.stepRef,
+        playbook:
+          content === null
+            ? null
+            : {
+                title: stringOrNull(playbook.title),
+                version: numberOrNull(playbook.version),
+                content,
+                bytes: Buffer.byteLength(content, "utf8"),
+                // Igual ao `sha256Hex` do back: UTF-8 do texto como veio.
+                sha256: createHash("sha256").update(content, "utf8").digest("hex")
+              },
+        playbooks: normalizeHeadIndex(raw, parsed.data.agentId).playbooks
       };
     },
 
@@ -216,6 +262,8 @@ export function createAgentHeadContracts(client: CangeClient): AgentHeadContract
           ...(description ? { description } : {}),
           content: data.content,
           ...(data.kind === "playbook" && stepRef ? { step_ref: stepRef } : {}),
+          ...(data.kind === "documento" && data.docId ? { doc_id: data.docId.trim() } : {}),
+          ...(data.baseSha ? { base_sha: data.baseSha.trim().toLowerCase() } : {}),
           reason: data.reason.trim(),
           ...(data.sourceArtifactId !== undefined ? { source_artifact_id: data.sourceArtifactId } : {}),
           ...(then ? { then } : {})
@@ -399,6 +447,7 @@ export function normalizeProposalResult(raw: unknown): HeadProposalResult {
     contentSha: stringOrNull(r.content_sha),
     inlineAllowed: typeof r.inline_allowed === "boolean" ? r.inline_allowed : null,
     requesterCanApprove: typeof r.requester_can_approve === "boolean" ? r.requester_can_approve : null,
+    otherPendingIds: Array.isArray(r.other_pending_ids) ? r.other_pending_ids.filter((id): id is number => typeof id === "number") : [],
     identity,
     continuation: continuationEchoFromApi(r.continuation)
   };

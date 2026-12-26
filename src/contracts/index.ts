@@ -122,6 +122,7 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
     // Rodada 5: a PRÓPRIA cabeça do agente (índice e um arquivo por vez).
     getAgentHead: agentHead.getAgentHead,
     getAgentHeadDoc: agentHead.getAgentHeadDoc,
+    getAgentHeadPlaybook: agentHead.getAgentHeadPlaybook,
     // Rodada 6: catálogo de NOMES de fluxos e cadastros (sem conteúdo).
     getAgentCatalog: resourceAccess.getAgentCatalog,
     // Bancada F2-F6 (t06): o catálogo pelo número (lista do tipo filtrada pelo id).

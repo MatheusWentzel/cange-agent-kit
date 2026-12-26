@@ -343,6 +343,10 @@ O cartão tem arquivos em dois lugares: os **campos de anexo** (formulário) e o
   `pedido anterior` (o pedido já estava aberto e o `--then` novo não vale) ou `sem conversa` (nada fica guardado).
   Com `combinada`, diga que segue sozinho depois da aprovação; não peça ao usuário para avisar. Na cabeça, sem
   `--then` aprovar só avisa na conversa.
+- Mudar o que já existe na cabeça (card 1675879, só quando uma pessoa pediu na conversa): leia com
+  `cange agent head playbook --step-ref <ref> --out <arquivo>` ou `cange agent head doc --id <id> --out <arquivo>`, mude só o
+  que foi pedido no arquivo e proponha com `--kind playbook --step-ref <ref>` ou `--kind documento --id <id>` (vale para
+  aprendizados.md), sempre com `--base-sha <sha256 da leitura>`. `HEAD_BASE_CHANGED` = o texto mudou: leia de novo e repita uma vez.
 
 ## Rotina proposta pelo próprio agente (desde 14/10/2026, só com token de run)
 
