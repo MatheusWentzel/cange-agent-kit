@@ -36,7 +36,12 @@ export type PublishArtifactInput = ArtifactOwner & {
   accent?: string;
   density?: string;
   variant?: string;
+  /** Modelo visual do Cange (`ata-7`) ou `nenhum`. Ausente = o back decide (type ou versão atual). */
+  visualPack?: string;
+  palette?: ArtifactPalette;
 };
+
+export type ArtifactPalette = "p1" | "p2" | "p3";
 
 /**
  * Resultado da conferência do publish (POST /artifact/validate). `ok` diz se o
@@ -52,6 +57,9 @@ export interface ArtifactValidation {
   htmlBytes: number | null;
   cssBytes: number | null;
   maxCssBytes: number | null;
+  /** Modelo visual com que a página foi conferida. null = sem modelo ou back anterior aos modelos. */
+  visualPack: string | null;
+  slideCount: number | null;
 }
 
 /**
@@ -72,6 +80,8 @@ export interface ArtifactSource {
   accent: string | null;
   density: string | null;
   variant: string | null;
+  visualPack: string | null;
+  palette: string | null;
   html: string;
   htmlBytes: number | null;
   cssBytes: number | null;
@@ -91,7 +101,7 @@ export interface ArtifactsContracts {
   getArtifactsBySession: (input: {
     sessionId: number | string;
   }) => Promise<{ raw: unknown; artifacts: ArtifactSummary[]; total: number }>;
-  validateArtifact: (input: { html: string }) => Promise<ArtifactValidation & { raw: unknown }>;
+  validateArtifact: (input: { html: string; type?: string; visualPack?: string; palette?: ArtifactPalette }) => Promise<ArtifactValidation & { raw: unknown }>;
   getArtifactSource: (input: { artifactId: number; version?: number }) => Promise<ArtifactSource & { raw: unknown }>;
 }
 
@@ -122,6 +132,7 @@ export function createArtifactsContracts(client: CangeClient): ArtifactsContract
           ...(parsed.data.accent ? { accent: parsed.data.accent } : {}),
           ...(parsed.data.density ? { density: parsed.data.density } : {}),
           ...(parsed.data.variant ? { variant: parsed.data.variant } : {}),
+          ...visualBody(parsed.data)
         },
         retry: false
       });
@@ -175,7 +186,11 @@ export function createArtifactsContracts(client: CangeClient): ArtifactsContract
       // Leitura no gate do agente (READ_VIA_POST no back): não grava nada, não
       // pede grant nem aprovação. Sem retry: o back tem rate limit por usuário.
       const raw = await client.post<unknown>("/artifact/validate", {
-        body: { html: parsed.data.html },
+        body: {
+          html: parsed.data.html,
+          ...(parsed.data.type ? { type: parsed.data.type } : {}),
+          ...visualBody(parsed.data)
+        },
         retry: false
       });
       const r = (raw ?? {}) as Record<string, unknown>;
@@ -188,7 +203,9 @@ export function createArtifactsContracts(client: CangeClient): ArtifactsContract
         rawBytes: numberOrNull(r.raw_bytes),
         htmlBytes: numberOrNull(r.html_bytes),
         cssBytes: numberOrNull(r.css_bytes),
-        maxCssBytes: numberOrNull(r.max_css_bytes)
+        maxCssBytes: numberOrNull(r.max_css_bytes),
+        visualPack: stringOrNull(r.visual_pack),
+        slideCount: numberOrNull(r.slide_count)
       };
     },
 
@@ -218,12 +235,21 @@ export function createArtifactsContracts(client: CangeClient): ArtifactsContract
         accent: stringOrNull(r.accent),
         density: stringOrNull(r.density),
         variant: stringOrNull(r.variant),
+        visualPack: stringOrNull(r.visual_pack),
+        palette: stringOrNull(r.palette),
         html: typeof r.html === "string" ? r.html : "",
         htmlBytes: numberOrNull(r.html_bytes),
         cssBytes: numberOrNull(r.css_bytes),
         css: typeof r.css === "string" && r.css.trim().length > 0 ? r.css : null
       };
     }
+  };
+}
+
+function visualBody(data: { visualPack?: string | undefined; palette?: string | undefined }): Record<string, string> {
+  return {
+    ...(data.visualPack ? { visual_pack: data.visualPack } : {}),
+    ...(data.palette ? { palette: data.palette } : {})
   };
 }
 

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { Command } from "commander";
 
 import { CangeValidationError } from "../../client/errors.js";
-import type { ArtifactOwner } from "../../contracts/artifacts.js";
+import type { ArtifactOwner, ArtifactPalette } from "../../contracts/artifacts.js";
 import { publishArtifactInputSchema } from "../../schemas/artifacts.js";
 import { annotateCommand } from "../command-metadata.js";
 import { createCommandAction, withExitCode } from "../context.js";
@@ -19,6 +19,8 @@ interface ArtifactPublishOptions {
   accent?: string;
   density?: string;
   variant?: string;
+  visualPack?: string;
+  palette?: string;
   full?: boolean;
   dryRun?: boolean;
 }
@@ -34,6 +36,8 @@ export const ARTIFACT_HTML_RULES =
   "classes prontas (.kpi-row/.kpi/.kpi-label/.kpi-value, .callout, .badge-ok|warn|bad, .table-wrap, .num, .muted). " +
   "Proibido (cai com aviso em `warnings`): script, url() externo (só data:image/png|jpeg|gif|webp), @import, " +
   "@font-face e fonte web, image-set()/image()/element()/paint()/cross-fade(); use fontes do sistema. " +
+  "Com modelo do Cange (--type mod-... ou --visual-pack), o visual já vem pronto: não escreva <style>, use só as classes do esqueleto. " +
+  "Gráfico de modelo é uma tabela dentro de figure com data-peca: só o número na célula, a unidade no cabeçalho, sem calcular escala. " +
   "Feche o HTML com <!-- /artifact -->. Confira antes com --dry-run (mostra o que seria removido, sem publicar).";
 
 /** Regra de cada campo do publish, como a flag que o agente escreve (KR-02). */
@@ -44,6 +48,8 @@ const PUBLISH_FIELD_RULES: Record<string, string> = {
   accent: "--accent aceita no máximo 24 caracteres",
   density: "--density aceita no máximo 16 caracteres",
   variant: "--variant aceita no máximo 24 caracteres",
+  visualPack: "--visual-pack é a chave de um modelo do Cange (ex.: ata-7) ou nenhum",
+  palette: "--palette aceita p1, p2 ou p3",
   cardId: "informe um dono só: --card-id (cartão) ou --session-id (conversa)",
   sessionId: "informe um dono só: --card-id (cartão) ou --session-id (conversa)"
 };
@@ -55,6 +61,32 @@ export function describePublishInputIssues(issues: ReadonlyArray<{ path: Readonl
     return PUBLISH_FIELD_RULES[key] ?? `${key || "comando"}: ${issue.message}`;
   });
   return `${[...new Set(lines)].join("; ")}.`;
+}
+
+/** Modelo visual e paleta como vieram nas flags; o schema confere os dois. */
+function visualFlags(options: ArtifactPublishOptions): { visualPack?: string; palette?: ArtifactPalette } {
+  return {
+    ...(options.visualPack !== undefined ? { visualPack: options.visualPack } : {}),
+    ...(options.palette !== undefined ? { palette: options.palette as ArtifactPalette } : {})
+  };
+}
+
+/** `mod-<modelo>-…`: o type que o Cange manda usar com um modelo dele. */
+const isModelType = (type: string): boolean => /^mod-/.test(type.trim());
+
+/**
+ * Pediu modelo visual e a resposta não trouxe nenhum: o Cange anterior aos modelos
+ * ignora o campo em silêncio, e o agente diria que aplicou um visual que não saiu.
+ */
+export function visualNotAppliedWarning(
+  options: Pick<ArtifactPublishOptions, "visualPack" | "type">,
+  applied: unknown
+): string[] {
+  const asked = options.visualPack?.trim().toLowerCase();
+  const wanted = asked ? asked !== "nenhum" : isModelType(options.type);
+  return wanted && !applied
+    ? ["O modelo visual não foi aplicado: a página fica no visual padrão. Não diga que usou o modelo."]
+    : [];
 }
 
 function positiveIntOrThrow(raw: string, flag: string): number {
@@ -122,6 +154,8 @@ export function registerArtifactPublishCommand(artifactCommand: Command): void {
     .option("--accent <accent>", "Cor de destaque: orange|purple|red|blue|green|teal|slate|amber|rose|indigo")
     .option("--density <density>", "Densidade: default|compact")
     .option("--variant <variant>", "Variante de tema: editorial (documento formal)")
+    .option("--visual-pack <chave>", "Modelo visual do Cange, ex.: ata-7 (nenhum = sem modelo). Sem a flag, vale o do --type ou o da versão atual")
+    .option("--palette <paleta>", "Cor do modelo visual: p1|p2|p3")
     .option("--full", "Devolve o envelope completo. Default: {artifactId, slug, version}")
     .option(
       "--dry-run",
@@ -155,7 +189,8 @@ export function registerArtifactPublishCommand(artifactCommand: Command): void {
             html,
             ...(options.accent ? { accent: options.accent } : {}),
             ...(options.density ? { density: options.density } : {}),
-            ...(options.variant ? { variant: options.variant } : {})
+            ...(options.variant ? { variant: options.variant } : {}),
+            ...visualFlags(options)
           });
           if (!local.success) {
             return withExitCode(
@@ -178,13 +213,21 @@ export function registerArtifactPublishCommand(artifactCommand: Command): void {
           // saneador do publish): autentica aqui. No gate do agente a rota é
           // leitura (não pede grant nem aprovação).
           await ensureAuth();
-          const check = await kit.contracts.validateArtifact({ html });
+          const check = await kit.contracts.validateArtifact({
+            html,
+            // Só o type de modelo muda a conferência (o back lê nele o modelo visual).
+            ...(isModelType(options.type) ? { type: options.type } : {}),
+            ...visualFlags(options)
+          });
+          const warnings = [...check.warnings, ...(check.ok ? visualNotAppliedWarning(options, check.visualPack) : [])];
           const value = {
             dryRun: true,
             executed: false,
             ok: check.ok,
             ...(check.error ? { error: check.error } : {}),
-            warnings: check.warnings,
+            warnings,
+            ...(check.visualPack ? { visualPack: check.visualPack } : {}),
+            ...(check.slideCount !== null ? { slideCount: check.slideCount } : {}),
             normalizations: check.normalizations,
             rawBytes: check.rawBytes,
             htmlBytes: check.htmlBytes,
@@ -194,8 +237,8 @@ export function registerArtifactPublishCommand(artifactCommand: Command): void {
             title: options.title,
             ...(owner.sessionId !== undefined ? { sessionId: owner.sessionId } : { cardId: owner.cardId }),
             note: check.ok
-              ? check.warnings.length > 0
-                ? "Nada foi publicado. Passaria, mas o que está em warnings seria REMOVIDO: corrija e confira de novo, ou publique sabendo disso."
+              ? warnings.length > 0
+                ? "Nada foi publicado. Passaria, mas leia os warnings: dizem o que seria REMOVIDO ou não seria desenhado. Corrija e confira de novo, ou publique sabendo disso."
                 : "Nada foi publicado. Passaria sem remoções: rode o mesmo comando sem --dry-run, com o MESMO arquivo."
               : "Nada foi publicado. NÃO passaria: corrija o arquivo (grave um novo) e confira de novo."
           };
@@ -212,6 +255,7 @@ export function registerArtifactPublishCommand(artifactCommand: Command): void {
           ...(options.accent ? { accent: options.accent } : {}),
           ...(options.density ? { density: options.density } : {}),
           ...(options.variant ? { variant: options.variant } : {}),
+          ...visualFlags(options)
         });
 
         if (options.full) {
@@ -219,11 +263,14 @@ export function registerArtifactPublishCommand(artifactCommand: Command): void {
         }
         // Saída ENXUTA (o back já devolve enxuto; passamos o essencial adiante).
         const r = (result.raw ?? {}) as Record<string, unknown>;
+        const warnings = [...(Array.isArray(r.warnings) ? (r.warnings as unknown[]) : []), ...visualNotAppliedWarning(options, r.visual_pack)];
         return {
           artifactId: r.id_artifact,
           slug: r.slug,
           version: r.version,
           visibility: r.visibility,
+          ...(r.visual_pack ? { visualPack: r.visual_pack, ...(r.palette ? { palette: r.palette } : {}) } : {}),
+          ...(typeof r.slide_count === "number" ? { slideCount: r.slide_count } : {}),
           ...(owner.sessionId !== undefined
             ? // Artefato de CONVERSA: não há anexo de cartão; o chat mostra o artefato.
               { sessionId: owner.sessionId }
@@ -233,7 +280,7 @@ export function registerArtifactPublishCommand(artifactCommand: Command): void {
                 // `attachment link-field` para o artefato aparecer NAQUELE campo (C2).
                 attachmentId: r.attachment_id
               }),
-          ...(Array.isArray(r.warnings) && r.warnings.length > 0 ? { warnings: r.warnings } : {})
+          ...(warnings.length > 0 ? { warnings } : {})
         };
       })
     );
@@ -241,12 +288,13 @@ export function registerArtifactPublishCommand(artifactCommand: Command): void {
   annotateCommand(command, {
     mutates: true,
     envelope:
-      "cartão: { artifactId, slug, version, visibility, cardId, attachmentId, warnings? }; " +
-      "conversa: { artifactId, slug, version, visibility, sessionId, warnings? }; com --full: { raw }; " +
-      "com --dry-run: { dryRun, executed:false, ok, error?, warnings, normalizations, rawBytes, htmlBytes, cssBytes, maxCssBytes } (exit 2 quando não passaria)",
+      "cartão: { artifactId, slug, version, visibility, visualPack?, palette?, slideCount?, cardId, attachmentId, warnings? }; " +
+      "conversa: { artifactId, slug, version, visibility, visualPack?, palette?, slideCount?, sessionId, warnings? }; com --full: { raw }; " +
+      "com --dry-run: { dryRun, executed:false, ok, error?, warnings, visualPack?, slideCount?, normalizations, rawBytes, htmlBytes, cssBytes, maxCssBytes } (exit 2 quando não passaria)",
     fieldsLocation:
       ARTIFACT_HTML_RULES + " " +
       "Mudar SÓ o visual de um artefato publicado: `artifact get --id <id> --out <arquivo>`, edite, confira com --dry-run e publique com o MESMO --type no MESMO dono (nova versão), sem reler os dados. " +
+      "Trocar o modelo do Cange de um artefato publicado: mesmo caminho, com --visual-pack <chave>; só a cor, --palette. " +
       "Dono: --card-id (cartão) OU --session-id (conversa do agente, sem cartão); sem flag, usa RUNNER_CARD_ID e, sem cartão, RUNNER_CHAT_SESSION_ID (do ambiente do processo; o .env do diretório não define o dono). " +
       "Para pôr o artefato num CAMPO de anexo do card: `attachment link-field --card-id <id> --field \"<campo>\" --attachment-id <attachmentId>` (soma aos arquivos do campo; artefato de conversa não tem anexo).",
     example: 'artifact publish --card-id 1226170 --type mapa-cotacao --title "Mapa, Pedido 123" --file /tmp/mapa.html'

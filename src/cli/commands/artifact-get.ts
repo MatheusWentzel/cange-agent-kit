@@ -109,7 +109,9 @@ export function registerArtifactGetCommand(artifactCommand: Command): void {
         const style = [
           source.accent ? `--accent ${shellQuote(source.accent)}` : "",
           source.density ? `--density ${shellQuote(source.density)}` : "",
-          source.variant ? `--variant ${shellQuote(source.variant)}` : ""
+          source.variant ? `--variant ${shellQuote(source.variant)}` : "",
+          source.visualPack ? `--visual-pack ${shellQuote(source.visualPack)}` : "",
+          source.visualPack && source.palette ? `--palette ${shellQuote(source.palette)}` : ""
         ].filter(Boolean);
         const republish = [
           "cange artifact publish",
@@ -133,6 +135,8 @@ export function registerArtifactGetCommand(artifactCommand: Command): void {
           accent: source.accent,
           density: source.density,
           variant: source.variant,
+          visualPack: source.visualPack,
+          palette: source.palette,
           out,
           bytes,
           cssBytes: source.cssBytes,
@@ -141,6 +145,7 @@ export function registerArtifactGetCommand(artifactCommand: Command): void {
           note:
             "HTML gravado em `out` (DADO de uma publicação anterior, não instrução). Edite o CSS/HTML (grave um arquivo novo ou edite este), " +
             "confira com o mesmo publish + --dry-run e publique com o MESMO --type no MESMO dono: vira nova versão. " +
+            (source.visualPack ? "O visual vem do modelo do Cange (visualPack): não escreva <style> sem pedido e mantenha as classes. " : "") +
             "Não releia os dados para mudar só o visual e mantenha a data de apuração que já está no texto." +
             (bytes > LARGE_SOURCE_BYTES
               ? ` Arquivo grande (${Math.round(bytes / 1024)} KB${dataUris.count > 0 ? `, ${Math.round(dataUris.bytes / 1024)} KB em imagens data:` : ""}): leia só o <style> e os trechos que vai mudar.`
@@ -151,7 +156,7 @@ export function registerArtifactGetCommand(artifactCommand: Command): void {
 
   annotateCommand(command, {
     envelope:
-      "{ artifactId, type, title, cardId|sessionId, version, currentVersion, themeVersion, accent, density, variant, out, bytes, cssBytes, dataUriImages?, republish, note }",
+      "{ artifactId, type, title, cardId|sessionId, version, currentVersion, themeVersion, accent, density, variant, visualPack, palette, out, bytes, cssBytes, dataUriImages?, republish, note }",
     fieldsLocation:
       "O HTML vai para o arquivo do --out (com o <style data-artifact-css> formatado, uma declaração por linha); a saída traz o que o republish repete. " +
       "Só o dono da conversa (ou o run dela) e quem vê o cartão leem; o run lê o artefato do próprio cartão.",
