@@ -3,6 +3,7 @@ import type { CangeClient } from "../client/http.js";
 
 import { createAgentHeadContracts } from "./agentHead.js";
 import { createArtifactsContracts } from "./artifacts.js";
+import { createDocumentsContracts } from "./documents.js";
 import { createAttachmentsContracts } from "./attachments.js";
 import { createCardsContracts } from "./cards.js";
 import { createChecklistsContracts } from "./checklists.js";
@@ -42,6 +43,7 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
   const notifications = createNotificationsContracts(params.client);
   const attachments = createAttachmentsContracts(params.client);
   const artifacts = createArtifactsContracts(params.client);
+  const documents = createDocumentsContracts(params.client);
   const agentHead = createAgentHeadContracts(params.client);
   const resourceAccess = createResourceAccessContracts(params.client);
   const scheduleProposal = createScheduleProposalContracts(params.client);
@@ -117,6 +119,8 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
     getArtifactsByCard: artifacts.getArtifactsByCard,
     getArtifactsBySession: artifacts.getArtifactsBySession,
     getArtifactSource: artifacts.getArtifactSource,
+    listDocuments: documents.listDocuments,
+    getDocument: documents.getDocument,
     // Conferência do publish: POST, mas LEITURA (não grava; READ_VIA_POST no back).
     validateArtifact: artifacts.validateArtifact,
     // Rodada 5: a PRÓPRIA cabeça do agente (índice e um arquivo por vez).
@@ -181,6 +185,9 @@ export function createContracts(params: { client: CangeClient; config: CangeReso
     getCardTabAttachments: attachments.getCardTabAttachments,
     linkAttachmentToCard: attachments.linkAttachmentToCard,
     publishArtifact: artifacts.publishArtifact,
+    createDocument: documents.createDocument,
+    createDocumentFromArtifact: documents.createDocumentFromArtifact,
+    saveDocumentDraft: documents.saveDocumentDraft,
     // Rodada 5: cria o PEDIDO de aprovação da mudança na própria cabeça (o dono aplica).
     proposeHeadChange: agentHead.proposeHeadChange,
     // Rodada 6: cria o PEDIDO de acesso a um fluxo ou cadastro (quem pode convidar decide).

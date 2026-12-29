@@ -20,6 +20,7 @@ import { resolveOutputMode } from "./output-mode.js";
 import { registerArtifactPublishCommand } from "./commands/artifact-publish.js";
 import { registerArtifactListCommand } from "./commands/artifact-list.js";
 import { registerArtifactGetCommand } from "./commands/artifact-get.js";
+import { registerDocumentCommands } from "./commands/document.js";
 import { registerAgentHeadCommands } from "./commands/agent-head.js";
 import { registerAccessCommands, registerCatalogCommand } from "./commands/access.js";
 import { registerRoutineCommands } from "./commands/routine-propose.js";
@@ -186,6 +187,7 @@ export function createProgram(): Command {
   registerArtifactPublishCommand(artifactCommand);
   registerArtifactListCommand(artifactCommand);
   registerArtifactGetCommand(artifactCommand);
+  registerDocumentCommands(program);
 
   // Rodada 5 (01/10): auto-aperfeiçoamento. O agente lê a PRÓPRIA cabeça e propõe
   // mudanças (modelo, aprendizado, playbook); o dono do agente aprova antes de valer.
