@@ -36,6 +36,7 @@ export const ARTIFACT_HTML_RULES =
   "classes prontas (.kpi-row/.kpi/.kpi-label/.kpi-value, .callout, .badge-ok|warn|bad, .table-wrap, .num, .muted). " +
   "Proibido (cai com aviso em `warnings`): script, url() externo (só data:image/png|jpeg|gif|webp), @import, " +
   "@font-face e fonte web, image-set()/image()/element()/paint()/cross-fade(); use fontes do sistema. " +
+  "Imagem da conversa ou que já está no HTML: <img src=\"cange://image/<id>\">, com o id recebido e sem base64 (o Cange põe a imagem ao abrir). " +
   "Com modelo do Cange (--type mod-... ou --visual-pack), o visual já vem pronto: não escreva <style>, use só as classes do esqueleto. " +
   "Gráfico de modelo é uma tabela dentro de figure com data-peca: só o número na célula, a unidade no cabeçalho, sem calcular escala. " +
   "Feche o HTML com <!-- /artifact -->. Confira antes com --dry-run (mostra o que seria removido, sem publicar).";
