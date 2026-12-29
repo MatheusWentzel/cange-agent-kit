@@ -37,7 +37,7 @@ const created = (document: { id: number | null; title: string | null; link: stri
   title: document.title,
   version: document.publishedVersion,
   link: document.link,
-  note: "Documento criado na Central, só a pessoa que pediu vê até compartilhar. Termine a resposta com o `link` sozinho na linha."
+  note: "Documento criado na Central, já na versão 1: nada falta publicar. Só a pessoa que pediu vê até compartilhar. Termine a resposta com o `link` sozinho na linha."
 });
 
 /** `cange document`: documentos da Central, em Markdown (#1678061). */
