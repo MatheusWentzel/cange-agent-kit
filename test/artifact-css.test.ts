@@ -209,6 +209,70 @@ describe("artifact publish / get / list (CLI, rodada 3)", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  // #1678061: modelo visual do Cange.
+  const PUBLISHED = { id_artifact: 12, slug: "s", version: 1, visibility: "private", warnings: [] as string[] };
+  const publish = (...extra: string[]): Promise<void> =>
+    run(["artifact", "publish", "--session-id", "113", "--title", "Ata", "--file", htmlPath, ...extra]);
+  const bodyOf = (mock: ReturnType<typeof mockFetch>): Record<string, unknown> =>
+    JSON.parse(String((mock.mock.calls[0]![1] as RequestInit).body)) as Record<string, unknown>;
+
+  it("--visual-pack e --palette vão no publish e a saída diz o que foi aplicado", async () => {
+    const fetchMock = mockFetch({ ...PUBLISHED, visual_pack: "ata-7@1", palette: "p2", slide_count: null });
+    await publish("--type", "ata", "--visual-pack", "ata-7", "--palette", "p2");
+    expect(bodyOf(fetchMock)).toMatchObject({ type: "ata", visual_pack: "ata-7", palette: "p2" });
+    const out = JSON.parse(stdout.join("")) as Record<string, unknown>;
+    expect(out).toMatchObject({ visualPack: "ata-7@1", palette: "p2" });
+    expect(out.warnings).toBeUndefined();
+  });
+
+  it("sem as opções novas o corpo do publish é o de antes", async () => {
+    const fetchMock = mockFetch(PUBLISHED);
+    await publish("--type", "ata");
+    expect(Object.keys(bodyOf(fetchMock)).sort()).toEqual(["html", "session_id", "title", "type"]);
+    expect(JSON.parse(stdout.join(""))).toEqual({ artifactId: 12, slug: "s", version: 1, visibility: "private", sessionId: 113 });
+  });
+
+  it("Cange sem modelos: avisa que o visual não foi aplicado, pela opção ou pelo type; `nenhum` não avisa", async () => {
+    for (const [flags, warned] of [
+      [["--type", "ata", "--visual-pack", "ata-7"], true],
+      [["--type", "mod-ata-7-r9"], true],
+      [["--type", "ata", "--visual-pack", "nenhum"], false],
+      [["--type", "ata"], false]
+    ] as const) {
+      stdout.length = 0;
+      mockFetch({ ...PUBLISHED, warnings: undefined });
+      await publish(...flags);
+      const out = JSON.parse(stdout.join("")) as { warnings?: string[] };
+      expect((out.warnings ?? []).some((w) => w.includes("não foi aplicado")), flags.join(" ")).toBe(warned);
+    }
+  });
+
+  it("--dry-run confere com o modelo: pela opção ou pelo type, com os avisos das peças por extenso", async () => {
+    const warning = "Peça 2 (cascata), linha 3: o valor não é um número.";
+    const fetchMock = mockFetch({ ...VALIDATE_OK, visual_pack: "ata-7@1", slide_count: 8, warnings: [warning] });
+    await publish("--type", "mod-ata-7-r9", "--palette", "p3", "--dry-run");
+    expect(bodyOf(fetchMock)).toMatchObject({ type: "mod-ata-7-r9", palette: "p3" });
+    expect(JSON.parse(stdout.join(""))).toMatchObject({ ok: true, visualPack: "ata-7@1", slideCount: 8, warnings: [warning] });
+  });
+
+  it("paleta ou modelo fora do formato: recusado antes de chamar o Cange", async () => {
+    const fetchMock = mockFetch(VALIDATE_OK);
+    await publish("--type", "ata", "--visual-pack", "../ata", "--palette", "azul", "--dry-run");
+    expect(fetchMock).not.toHaveBeenCalled();
+    const out = JSON.parse(stdout.join("")) as { ok: boolean; error: string };
+    expect(out.ok).toBe(false);
+    expect(out.error).toContain("--visual-pack");
+    expect(out.error).toContain("--palette aceita p1, p2 ou p3");
+  });
+
+  it("get devolve o modelo e a paleta, e o republish repete os dois", async () => {
+    mockFetch({ ...SOURCE, visual_pack: "ata-7@1", palette: "p2" });
+    await run(["artifact", "get", "--id", "12", "--out", join(dir, "a.html")]);
+    const out = JSON.parse(stdout.join("")) as Record<string, string>;
+    expect(out).toMatchObject({ visualPack: "ata-7@1", palette: "p2" });
+    expect(out.republish).toContain("--visual-pack 'ata-7@1' --palette 'p2'");
+  });
+
   it("publish --dry-run que não passaria sai com exit 2 e o motivo no stdout", async () => {
     process.env.RUNNER_CARD_ID = "77";
     mockFetch({ ok: false, error: "O CSS saneado passa de 64 KB.", warnings: [], normalizations: [] });
