@@ -37,12 +37,12 @@ const created = (document: { id: number | null; title: string | null; link: stri
   title: document.title,
   version: document.publishedVersion,
   link: document.link,
-  note: "Documento criado na Central, já na versão 1: nada falta publicar. Só a pessoa que pediu vê até compartilhar. Termine a resposta com o `link` sozinho na linha."
+  note: "Documento criado na área Artefatos, já na versão 1: nada falta publicar. Só a pessoa que pediu vê até compartilhar. Termine a resposta com o `link` sozinho na linha."
 });
 
 /** `cange document`: documentos da Central, em Markdown (#1678061). */
 export function registerDocumentCommands(program: Command): void {
-  const document = program.command("document").description(`Documentos da Central. ${DOCUMENT_HELP}`);
+  const document = program.command("document").description(`Documentos da área Artefatos. ${DOCUMENT_HELP}`);
 
   const list = document
     .command("list")
@@ -90,7 +90,7 @@ export function registerDocumentCommands(program: Command): void {
 
   const create = document
     .command("create")
-    .description(`Cria um documento novo na Central a partir de um arquivo .md, já na versão 1. ${DOCUMENT_HELP}`)
+    .description(`Cria um documento novo na área Artefatos a partir de um arquivo .md, já na versão 1. ${DOCUMENT_HELP}`)
     .requiredOption("--title <título>", "Nome do documento, até 160 caracteres")
     .requiredOption("--file <arquivo>", "Arquivo .md com o texto inteiro, sem repetir o título no começo")
     .action(
@@ -127,7 +127,7 @@ export function registerDocumentCommands(program: Command): void {
 
   const update = document
     .command("update")
-    .description("Grava a mudança no RASCUNHO de um documento. Não publica: a versão publicada segue valendo até alguém publicar na Central")
+    .description("Grava a mudança no RASCUNHO de um documento. Não publica: a versão publicada segue valendo até alguém publicar na área Artefatos")
     .requiredOption("--id <id>", "ID do documento")
     .requiredOption("--file <arquivo>", "Arquivo .md com o texto inteiro, já mudado")
     .requiredOption("--base-revision <n>", "O `baseRevision` que o `document get` devolveu")
@@ -146,7 +146,7 @@ export function registerDocumentCommands(program: Command): void {
           title,
           draft: true,
           link: documentLink(documentId, title ?? ""),
-          note: "Gravado só no rascunho: diga que falta publicar na Central para a mudança valer. Termine a resposta com o `link` sozinho na linha."
+          note: "Gravado só no rascunho: diga que falta publicar na área Artefatos para a mudança valer. Termine a resposta com o `link` sozinho na linha."
         };
       })
     );
